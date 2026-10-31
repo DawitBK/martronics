@@ -29,7 +29,10 @@ export default async function ShopLayout({ children }: { children: ReactNode }) 
               maxLength={100}
             />
           </form>
-          <nav aria-label="Account" className="ml-auto flex items-center gap-2 text-sm">
+          <nav
+            aria-label="Account"
+            className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 text-sm"
+          >
             <Link className="btn" href="/products">
               Shop
             </Link>
