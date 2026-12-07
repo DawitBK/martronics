@@ -138,10 +138,16 @@ export class AuthService {
    * With it, the provider decides: no recognised role means no access (403); otherwise the account is created at the first sign-in when it is
    * missing, and its role is set to the provider's at EVERY sign-in, so a change made in the provider's console is in force at the next one.
    */
-  async loginWithVerifiedEmail(email: string, subject: string, access?: SsoAccess): Promise<TokenPair> {
+  async loginWithVerifiedEmail(
+    email: string,
+    subject: string,
+    access?: SsoAccess,
+  ): Promise<TokenPair> {
     const role = access ? roleFromIdp(access.roles) : undefined;
     if (access && !role) {
-      throw forbidden('You have not been given access to Martronics. Ask an administrator to give you a role in the identity provider.');
+      throw forbidden(
+        'You have not been given access to Martronics. Ask an administrator to give you a role in the identity provider.',
+      );
     }
     const find = () =>
       this.db

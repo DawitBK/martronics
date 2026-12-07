@@ -324,17 +324,36 @@ describe('single sign-on identity and sign-out', () => {
 describe('roles the identity provider manages for this application', () => {
   const emailOf = () => `${randomUUID()}@example.test`;
   const rowOf = async (email: string) =>
-    (await ctx.pool.query('select role, first_name, last_name, sso_subject from users where email = $1', [email])).rows[0];
+    (
+      await ctx.pool.query(
+        'select role, first_name, last_name, sso_subject from users where email = $1',
+        [email],
+      )
+    ).rows[0];
 
   it('creates the account at the first sign-in with the role the provider gave, for single sign-on only', async () => {
     const auth = ctx.app.get(AuthService);
     const email = emailOf();
-    const tokens = await auth.loginWithVerifiedEmail(email, `sub-${randomUUID()}`, { roles: ['manager'], firstName: 'Abebe', lastName: 'Kebede' });
-    expect(tokens.user).toMatchObject({ email, role: 'manager', firstName: 'Abebe', lastName: 'Kebede' });
+    const tokens = await auth.loginWithVerifiedEmail(email, `sub-${randomUUID()}`, {
+      roles: ['manager'],
+      firstName: 'Abebe',
+      lastName: 'Kebede',
+    });
+    expect(tokens.user).toMatchObject({
+      email,
+      role: 'manager',
+      firstName: 'Abebe',
+      lastName: 'Kebede',
+    });
     expect(await rowOf(email)).toMatchObject({ role: 'manager' });
     // Nobody knows its password: the usual sign-in cannot be used with a guessed one.
-    expect((await ctx.http().post('/api/v1/auth/login').send({ email, password: PASSWORD })).status).toBe(401);
-    const audit = await ctx.pool.query(`select actor from audit_log where action = 'user.created-by-sso' and after->>'email' = $1`, [email]);
+    expect(
+      (await ctx.http().post('/api/v1/auth/login').send({ email, password: PASSWORD })).status,
+    ).toBe(401);
+    const audit = await ctx.pool.query(
+      `select actor from audit_log where action = 'user.created-by-sso' and after->>'email' = $1`,
+      [email],
+    );
     expect(audit.rows).toEqual([{ actor: 'identity-provider' }]);
   });
 
@@ -343,10 +362,19 @@ describe('roles the identity provider manages for this application', () => {
     const email = emailOf();
     const sub = `sub-${randomUUID()}`;
     await auth.loginWithVerifiedEmail(email, sub, { roles: ['customer'] });
-    expect((await auth.loginWithVerifiedEmail(email, sub, { roles: ['customer', 'manager'] })).user.role).toBe('manager');
-    expect((await auth.loginWithVerifiedEmail(email, sub, { roles: ['manager', 'admin'] })).user.role).toBe('admin');
-    expect((await auth.loginWithVerifiedEmail(email, sub, { roles: ['customer'] })).user.role).toBe('customer'); // a demotion applies too
-    const changes = await ctx.pool.query(`select before->>'role' as before, after->>'role' as after from audit_log where action = 'user.role-set-by-sso' and entity_id = (select id::text from users where email = $1) order by id`, [email]);
+    expect(
+      (await auth.loginWithVerifiedEmail(email, sub, { roles: ['customer', 'manager'] })).user.role,
+    ).toBe('manager');
+    expect(
+      (await auth.loginWithVerifiedEmail(email, sub, { roles: ['manager', 'admin'] })).user.role,
+    ).toBe('admin');
+    expect((await auth.loginWithVerifiedEmail(email, sub, { roles: ['customer'] })).user.role).toBe(
+      'customer',
+    ); // a demotion applies too
+    const changes = await ctx.pool.query(
+      `select before->>'role' as before, after->>'role' as after from audit_log where action = 'user.role-set-by-sso' and entity_id = (select id::text from users where email = $1) order by id`,
+      [email],
+    );
     expect(changes.rows).toEqual([
       { before: 'customer', after: 'manager' },
       { before: 'manager', after: 'admin' },
@@ -354,14 +382,23 @@ describe('roles the identity provider manages for this application', () => {
     ]);
     // The same role again changes nothing and writes nothing.
     await auth.loginWithVerifiedEmail(email, sub, { roles: ['customer'] });
-    expect((await ctx.pool.query(`select count(*)::int as n from audit_log where action = 'user.role-set-by-sso' and entity_id = (select id::text from users where email = $1)`, [email])).rows[0].n).toBe(3);
+    expect(
+      (
+        await ctx.pool.query(
+          `select count(*)::int as n from audit_log where action = 'user.role-set-by-sso' and entity_id = (select id::text from users where email = $1)`,
+          [email],
+        )
+      ).rows[0].n,
+    ).toBe(3);
   });
 
   it('refuses with 403 when the provider gave no role we recognise, and creates nothing', async () => {
     const auth = ctx.app.get(AuthService);
     for (const roles of [[], ['wizard'], ['owner']]) {
       const email = emailOf();
-      await expect(auth.loginWithVerifiedEmail(email, `sub-${randomUUID()}`, { roles })).rejects.toMatchObject({ status: 403 });
+      await expect(
+        auth.loginWithVerifiedEmail(email, `sub-${randomUUID()}`, { roles }),
+      ).rejects.toMatchObject({ status: 403 });
       expect(await rowOf(email)).toBeUndefined();
     }
   });
@@ -369,7 +406,9 @@ describe('roles the identity provider manages for this application', () => {
   it('a person who held an account and then lost every role is refused, and their account is kept', async () => {
     const auth = ctx.app.get(AuthService);
     const person = await signUp(ctx, 'admin');
-    await expect(auth.loginWithVerifiedEmail(person.email, `sub-${randomUUID()}`, { roles: [] })).rejects.toMatchObject({ status: 403 });
+    await expect(
+      auth.loginWithVerifiedEmail(person.email, `sub-${randomUUID()}`, { roles: [] }),
+    ).rejects.toMatchObject({ status: 403 });
     expect(await rowOf(person.email)).toMatchObject({ role: 'admin' });
   });
 
@@ -378,8 +417,12 @@ describe('roles the identity provider manages for this application', () => {
     const email = emailOf();
     const sub = `sub-${randomUUID()}`;
     await auth.loginWithVerifiedEmail(email, sub, { roles: ['customer'] });
-    await expect(auth.loginWithVerifiedEmail(email, `sub-${randomUUID()}`, { roles: ['customer'] })).rejects.toMatchObject({ status: 401 });
-    await expect(auth.loginWithVerifiedEmail(emailOf(), sub, { roles: ['customer'] })).rejects.toMatchObject({ status: 401 }); // an id belongs to one account
+    await expect(
+      auth.loginWithVerifiedEmail(email, `sub-${randomUUID()}`, { roles: ['customer'] }),
+    ).rejects.toMatchObject({ status: 401 });
+    await expect(
+      auth.loginWithVerifiedEmail(emailOf(), sub, { roles: ['customer'] }),
+    ).rejects.toMatchObject({ status: 401 }); // an id belongs to one account
   });
 
   it('two first sign-ins at once create one account', async () => {
@@ -391,11 +434,16 @@ describe('roles the identity provider manages for this application', () => {
       auth.loginWithVerifiedEmail(email, sub, { roles: ['customer'] }),
     ]);
     expect(results.every((r) => r.status === 'fulfilled')).toBe(true);
-    expect((await ctx.pool.query('select count(*)::int as n from users where email = $1', [email])).rows[0].n).toBe(1);
+    expect(
+      (await ctx.pool.query('select count(*)::int as n from users where email = $1', [email]))
+        .rows[0].n,
+    ).toBe(1);
   });
 
   it('without roles from the provider it still needs an existing account, as before', async () => {
     const auth = ctx.app.get(AuthService);
-    await expect(auth.loginWithVerifiedEmail(emailOf(), `sub-${randomUUID()}`)).rejects.toMatchObject({ status: 401 });
+    await expect(
+      auth.loginWithVerifiedEmail(emailOf(), `sub-${randomUUID()}`),
+    ).rejects.toMatchObject({ status: 401 });
   });
 });
