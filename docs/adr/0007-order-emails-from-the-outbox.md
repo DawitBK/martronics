@@ -26,6 +26,17 @@ restart lets the e-mail in hand finish first.
 The alternative, trying again after any crash, is simpler and sends some customers the same e-mail
 twice. We prefer a rare question to an administrator.
 
+## Knowing whether a failure is certain
+
+`SmtpMailer` drives Nodemailer's SMTP connection itself instead of its ready-made transport, because that
+one reports a broken connection in the same way before and after the message was handed over. Until the
+message is offered, every failure is certain. After that only a refusal by the server is; silence or a
+broken connection is not. An e-mail may take two minutes at most, well inside the five-minute claim. A
+password is only sent over an encrypted connection, except to a server on the same machine.
+
+Nodemailer is the one new runtime dependency: SMTP with its encryption, sign-in and message encoding is
+not something to write here.
+
 ## Failures
 
 A certain refusal (the server said no, or could not be reached) is tried seven times, with pauses of
