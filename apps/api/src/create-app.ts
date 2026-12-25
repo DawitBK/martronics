@@ -4,6 +4,7 @@ import { applyKit } from '@martronics/kit';
 import type { Logger } from 'pino';
 import { AppModule } from './app.module.js';
 import type { Env } from './config.js';
+import { ChapaProvider, isChapaTestKey } from './orders/chapa.js';
 import { TestPaymentProvider, type PaymentProvider } from './orders/payment-provider.js';
 import { NoMailer, type Mailer } from './outbox/mailer.js';
 
@@ -14,6 +15,21 @@ export interface AppOptions {
   /** Replace the mailer that the environment asks for. */
   mailer?: Mailer;
 }
+
+function paymentProviderFrom(env: Env): PaymentProvider {
+  if (env.PAYMENT_PROVIDER === 'chapa') {
+    return new ChapaProvider({
+      secretKey: env.CHAPA_SECRET_KEY!,
+      webhookSecret: env.CHAPA_WEBHOOK_SECRET!,
+      apiUrl: env.CHAPA_API_URL,
+    });
+  }
+  return new TestPaymentProvider();
+}
+
+/** True when orders become paid without anyone paying: worth a line in the log of a production server. */
+export const paymentsAreSimulated = (env: Env): boolean =>
+  env.PAYMENT_PROVIDER === 'test' || isChapaTestKey(env.CHAPA_SECRET_KEY ?? '');
 
 /** Build the application. Shared by `main.ts` and the integration tests. */
 export async function createApp(env: Env, options: AppOptions = {}): Promise<INestApplication> {
@@ -48,7 +64,7 @@ export async function createApp(env: Env, options: AppOptions = {}): Promise<INe
           checkMs: env.PAYMENT_CHECK_MS,
           allowHttpCheckout: env.NODE_ENV !== 'production',
         },
-        provider: options.paymentProvider ?? new TestPaymentProvider(),
+        provider: options.paymentProvider ?? paymentProviderFrom(env),
       },
     ),
     // The signature of a payment webhook covers the exact bytes that arrived.
