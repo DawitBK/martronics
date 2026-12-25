@@ -105,6 +105,7 @@ export function ReasonButton({
   required = true,
   confirmLabel,
   disabled,
+  extra,
 }: {
   label: string;
   title: string;
@@ -114,6 +115,8 @@ export function ReasonButton({
   required?: boolean;
   confirmLabel?: string;
   disabled?: boolean;
+  /** Sent along with the reason. */
+  extra?: Record<string, unknown>;
 }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
@@ -133,7 +136,10 @@ export function ReasonButton({
           className="space-y-3"
           onSubmit={async (e) => {
             e.preventDefault();
-            const r = await m.run('POST', path, reason.trim() ? { [field]: reason.trim() } : {});
+            const r = await m.run('POST', path, {
+              ...extra,
+              ...(reason.trim() ? { [field]: reason.trim() } : {}),
+            });
             if (r.ok) {
               setOpen(false);
               setReason('');

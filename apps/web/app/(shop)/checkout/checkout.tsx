@@ -31,6 +31,10 @@ export function Checkout({ totalLabel, blocked }: { totalLabel: string; blocked:
     }
     window.dispatchEvent(new Event(CART_CHANGED));
     const payment = await call<Payment>('POST', `/orders/${order.data.id}/payments`, { method });
+    // A provider with its own page takes over from here and sends the buyer back to the order.
+    if (payment.ok && payment.data?.checkoutUrl) {
+      return window.location.assign(payment.data.checkoutUrl);
+    }
     // Whatever happened to the payment, the order page is the truth: it shows paid or "try again".
     router.push(
       `/orders/${order.data.id}${payment.ok && payment.data?.status === 'succeeded' ? '?paid=1' : '?pay=failed'}`,

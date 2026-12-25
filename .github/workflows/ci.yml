@@ -69,6 +69,12 @@ jobs:
       - name: End-to-end smoke test (API + storefront + PostgreSQL 18)
         run: DATABASE_URL=postgres://martronics:martronics@localhost:5432/martronics_smoke pnpm smoke
 
+      - name: Install the browser
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Browser test of the purchase (scripted payment provider)
+        run: DATABASE_URL=postgres://martronics:martronics@localhost:5432/martronics_e2e pnpm test:e2e
+
   secrets:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest

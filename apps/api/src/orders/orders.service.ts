@@ -1,8 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { conflict, notFound, ProblemException, toPage, unprocessable } from '@martronics/kit';
+import { conflict, notFound, toPage, unprocessable } from '@martronics/kit';
 import { and, asc, count, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { recordAudit } from '../common/audit.js';
-import type { Principal } from '../common/auth.js';
+import { isStaff, type Principal } from '../common/auth.js';
 import { runIdempotent, type Outcome } from '../common/idempotency.js';
 import { DB, type Database, type Tx } from '../db/db.module.js';
 import {
@@ -11,34 +11,18 @@ import {
   CURRENCY,
   orderItems,
   orders,
-  outboxEvents,
-  payments,
   products,
   type OrderRow,
 } from '../db/schema.js';
-import type { CreatePayment, ListOrdersQuery, OrderDto, PaymentDto } from './orders.contract.js';
-import { PAYMENT_PROVIDER, type PaymentProvider } from './payment-provider.js';
+import { enqueue } from '../outbox/enqueue.js';
+import type { ListOrdersQuery, OrderDto } from './orders.contract.js';
 
 const SORT = {
   createdAt: orders.createdAt,
   totalMinor: orders.totalMinor,
 } as const;
 
-/** A pending payment older than this is treated as abandoned (its caller crashed or timed out). */
-const STALE_PAYMENT_MINUTES = 5;
-
-type PaymentRow = typeof payments.$inferSelect;
 type OrderItemRow = typeof orderItems.$inferSelect;
-
-const toPaymentDto = (row: PaymentRow): PaymentDto => ({
-  id: row.id,
-  orderId: row.orderId,
-  amountMinor: row.amountMinor,
-  currency: row.currency,
-  method: row.method,
-  status: row.status,
-  createdAt: row.createdAt.toISOString(),
-});
 
 const toOrderDto = (row: OrderRow, items: OrderItemRow[]): OrderDto => ({
   id: row.id,
@@ -59,23 +43,9 @@ const toOrderDto = (row: OrderRow, items: OrderItemRow[]): OrderDto => ({
   updatedAt: row.updatedAt.toISOString(),
 });
 
-type Settlement =
-  | { kind: 'paid'; payment: PaymentDto }
-  | { kind: 'declined'; payment: PaymentDto }
-  | { kind: 'orphaned' };
-
-const isStaff = (p: Principal) => p.role === 'manager' || p.role === 'admin';
-
-async function enqueue(tx: Tx, topic: string, payload: Record<string, unknown>): Promise<void> {
-  await tx.insert(outboxEvents).values({ topic, payload });
-}
-
 @Injectable()
 export class OrdersService {
-  constructor(
-    @Inject(DB) private readonly db: Database,
-    @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
-  ) {}
+  constructor(@Inject(DB) private readonly db: Database) {}
 
   /**
    * Turn the caller's cart into an order. Stock is taken with one conditional UPDATE per product
@@ -296,159 +266,6 @@ export class OrdersService {
       await enqueue(tx, 'order.fulfilled', { orderId: id, number: order.number });
       return after;
     });
-  }
-
-  /**
-   * Pay for an order. The amount is always the order total held here. The gateway is called
-   * between two short transactions (never inside one), and a charge that succeeds for an order
-   * that was cancelled meanwhile is recorded and queued for refund rather than lost.
-   */
-  async pay(principal: Principal, orderId: string, input: CreatePayment): Promise<PaymentDto> {
-    const attempt = await this.db.transaction(async (tx) => {
-      const order = await this.lockVisible(tx, principal, orderId);
-      if (order.userId !== principal.userId) throw notFound(`Order ${orderId} does not exist`);
-      if (order.status !== 'pending_payment') {
-        throw conflict(
-          'order-not-payable',
-          'Order cannot be paid',
-          `An order that is ${order.status} cannot be paid`,
-        );
-      }
-      await tx
-        .update(payments)
-        .set({ status: 'failed', updatedAt: sql`now()` })
-        .where(
-          and(
-            eq(payments.orderId, orderId),
-            eq(payments.status, 'pending'),
-            sql`${payments.createdAt} < now() - make_interval(mins => ${STALE_PAYMENT_MINUTES})`,
-          ),
-        );
-      const [inFlight] = await tx
-        .select({ id: payments.id })
-        .from(payments)
-        .where(and(eq(payments.orderId, orderId), eq(payments.status, 'pending')));
-      if (inFlight) {
-        throw conflict('payment-in-progress', 'A payment for this order is already in progress');
-      }
-      const [row] = await tx
-        .insert(payments)
-        .values({
-          orderId,
-          amountMinor: order.totalMinor,
-          currency: order.currency,
-          method: input.method,
-          provider: this.provider.name,
-        })
-        .returning();
-      return { payment: row!, order };
-    });
-
-    let result;
-    try {
-      result = await this.provider.charge({
-        reference: attempt.payment.id,
-        amountMinor: attempt.payment.amountMinor,
-        currency: attempt.payment.currency,
-        method: input.method,
-      });
-    } catch {
-      // The outcome is unknown, so the payment stays pending for reconciliation (it expires after
-      // STALE_PAYMENT_MINUTES, after which the customer may try again).
-      throw new ProblemException(
-        502,
-        'payment-provider-error',
-        'Payment provider unavailable',
-        'The charge outcome is unknown; check your order before trying again',
-      );
-    }
-
-    // The records of a declined or orphaned charge must commit, so the error for those two cases
-    // is raised after the transaction ends.
-    const outcome = await this.db.transaction(async (tx): Promise<Settlement> => {
-      const [order] = await tx.select().from(orders).where(eq(orders.id, orderId)).for('update');
-      const settle = async (status: 'succeeded' | 'failed') => {
-        const [row] = await tx
-          .update(payments)
-          .set({ status, providerRef: result.providerRef, updatedAt: sql`now()` })
-          .where(eq(payments.id, attempt.payment.id))
-          .returning();
-        return row!;
-      };
-      if (result.status === 'failed') {
-        const failed = await settle('failed');
-        await recordAudit(tx, {
-          actor: principal.userId,
-          action: 'payment.failed',
-          entityType: 'order',
-          entityId: orderId,
-          after: toPaymentDto(failed),
-        });
-        return { kind: 'declined', payment: toPaymentDto(failed) };
-      }
-      if (!order || order.status !== 'pending_payment') {
-        // Charged, but the order was cancelled while the gateway was working: keep the evidence.
-        const row = await settle('failed');
-        await enqueue(tx, 'payment.refund-required', {
-          orderId,
-          paymentId: row.id,
-          providerRef: result.providerRef,
-          amountMinor: row.amountMinor,
-        });
-        await recordAudit(tx, {
-          actor: principal.userId,
-          action: 'payment.refund-required',
-          entityType: 'order',
-          entityId: orderId,
-          after: toPaymentDto(row),
-        });
-        return { kind: 'orphaned' };
-      }
-      const paid = await settle('succeeded');
-      await tx
-        .update(orders)
-        .set({ status: 'paid', version: sql`${orders.version} + 1`, updatedAt: sql`now()` })
-        .where(eq(orders.id, orderId));
-      await recordAudit(tx, {
-        actor: principal.userId,
-        action: 'payment.succeeded',
-        entityType: 'order',
-        entityId: orderId,
-        before: { status: order.status },
-        after: { status: 'paid', payment: toPaymentDto(paid) },
-      });
-      await enqueue(tx, 'order.paid', { orderId, number: order.number, paymentId: paid.id });
-      return { kind: 'paid', payment: toPaymentDto(paid) };
-    });
-    if (outcome.kind === 'declined') this.declined(outcome.payment);
-    if (outcome.kind === 'orphaned') {
-      throw conflict(
-        'order-not-payable',
-        'Order was cancelled during payment',
-        'The charge will be refunded',
-      );
-    }
-    return outcome.payment;
-  }
-
-  async listPayments(principal: Principal, orderId: string): Promise<PaymentDto[]> {
-    await this.get(principal, orderId);
-    const rows = await this.db
-      .select()
-      .from(payments)
-      .where(eq(payments.orderId, orderId))
-      .orderBy(asc(payments.createdAt), asc(payments.id));
-    return rows.map(toPaymentDto);
-  }
-
-  private declined(payment: PaymentDto): never {
-    throw new ProblemException(
-      402,
-      'payment-declined',
-      'Payment declined',
-      'The provider declined the charge; try another method',
-      { payment },
-    );
   }
 
   /** Lock an order the caller may see; anyone else gets the same 404 as a missing order. */

@@ -16,15 +16,9 @@ create or replace function uuidv7() returns uuid language sql volatile as $$
     'hex')::uuid
 $$`;
 
-export default async function setup(): Promise<void> {
-  const url = process.env['DATABASE_URL'];
-  if (!url) {
-    throw new Error(
-      'DATABASE_URL is required for integration tests. Start PostgreSQL with `pnpm db:up` and set ' +
-        'DATABASE_URL=postgres://martronics:martronics@localhost:5432/martronics',
-    );
-  }
-  const client = new pg.Client({ connectionString: url });
+/** Give an older server the functions the schema needs. */
+export async function prepareDatabase(databaseUrl: string): Promise<void> {
+  const client = new pg.Client({ connectionString: databaseUrl });
   await client.connect();
   try {
     const { rows } = await client.query<{ v: number }>(
@@ -34,5 +28,16 @@ export default async function setup(): Promise<void> {
   } finally {
     await client.end();
   }
+}
+
+export default async function setup(): Promise<void> {
+  const url = process.env['DATABASE_URL'];
+  if (!url) {
+    throw new Error(
+      'DATABASE_URL is required for integration tests. Start PostgreSQL with `pnpm db:up` and set ' +
+        'DATABASE_URL=postgres://martronics:martronics@localhost:5432/martronics',
+    );
+  }
+  await prepareDatabase(url);
   await runMigrations(url);
 }

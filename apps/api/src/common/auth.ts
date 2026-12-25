@@ -41,6 +41,7 @@ export const Public = () => SetMetadata(PUBLIC_KEY, true);
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);
 
 export const STAFF: Role[] = ['manager', 'admin'];
+export const isStaff = (principal: Principal): boolean => STAFF.includes(principal.role);
 
 /** The authenticated principal of the request (set by the global AuthGuard). */
 export const CurrentUser = createParamDecorator(

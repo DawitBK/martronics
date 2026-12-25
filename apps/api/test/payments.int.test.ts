@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type {
   ChargeRequest,
   ChargeResult,
-  PaymentProvider,
+  DirectPaymentProvider,
 } from '../src/orders/payment-provider.js';
 import {
   makeCategory,
@@ -15,7 +15,7 @@ import {
 } from './helpers.js';
 
 /** A gateway whose behaviour each test scripts. */
-class ScriptedProvider implements PaymentProvider {
+class ScriptedProvider implements DirectPaymentProvider {
   readonly name = 'scripted';
   next: (request: ChargeRequest) => Promise<ChargeResult> = async (r) => ({
     status: 'succeeded',
@@ -123,6 +123,13 @@ describe('payment outcomes', () => {
     expect((await ctx.http().get(`/api/v1/orders/${order.id}`).set(user.auth)).body.status).toBe(
       'cancelled',
     );
+    const [payment] = (await ctx.http().get(`/api/v1/orders/${order.id}/payments`).set(user.auth))
+      .body;
+    expect(payment).toMatchObject({
+      status: 'failed',
+      failure: 'order-not-payable',
+      refund: { status: 'requested', amountMinor: 7_500, currency: 'ETB' },
+    });
   });
 
   it('lets the database refuse a second successful payment for one order', async () => {

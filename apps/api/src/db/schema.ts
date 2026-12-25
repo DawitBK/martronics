@@ -23,6 +23,54 @@ export const ORDER_STATUSES = ['pending_payment', 'paid', 'fulfilled', 'cancelle
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 export const PAYMENT_STATUSES = ['pending', 'succeeded', 'failed'] as const;
 
+/** Why a payment did not settle its order. */
+export const PAYMENT_FAILURES = [
+  /** The provider said no. */
+  'declined',
+  /** The provider could not start the payment, so the buyer never got to pay. */
+  'provider-error',
+  /** The buyer did not pay in time. A payment that still arrives later is settled or refunded. */
+  'abandoned',
+  /** Paid, but not what the order costs. Refunded. */
+  'amount-mismatch',
+  /** Paid after the order was cancelled, or a second time. Refunded. */
+  'order-not-payable',
+] as const;
+export type PaymentFailure = (typeof PAYMENT_FAILURES)[number];
+
+export const REFUND_REASONS = ['order-cancelled', 'paid-twice', 'amount-mismatch'] as const;
+export type RefundReason = (typeof REFUND_REASONS)[number];
+/**
+ * - `requested`: waits for an administrator;
+ * - `processing`: given to the provider, whose answer is not known yet;
+ * - `succeeded`: the money went back;
+ * - `failed`: the provider did not do it, for certain; an administrator can approve it again.
+ */
+export const REFUND_STATUSES = ['requested', 'processing', 'succeeded', 'failed'] as const;
+export type RefundStatus = (typeof REFUND_STATUSES)[number];
+
+/**
+ * Where an outbox event is on its way to the customer:
+ * - `pending`: waiting for its turn (or for its next try);
+ * - `sending`: claimed by a dispatcher until `locked_until`;
+ * - `sent`: the mail server accepted the e-mail;
+ * - `skipped`: there was nothing to send, `last_error` says why;
+ * - `uncertain`: the dispatcher stopped between handing the e-mail over and hearing the answer, so it
+ *   may or may not have gone out; it is never sent again without an administrator;
+ * - `failed`: every try was refused;
+ * - `dismissed`: an administrator closed a failed or uncertain event without sending it again.
+ */
+export const OUTBOX_STATUSES = [
+  'pending',
+  'sending',
+  'sent',
+  'skipped',
+  'uncertain',
+  'failed',
+  'dismissed',
+] as const;
+export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
+
 export const CURRENCY = 'ETB';
 
 const id = () =>
@@ -270,16 +318,76 @@ export const payments = pgTable(
     provider: text('provider').notNull(),
     providerRef: text('provider_ref'),
     status: text('status', { enum: PAYMENT_STATUSES }).notNull().default('pending'),
+    failure: text('failure', { enum: PAYMENT_FAILURES }),
+    /** The provider's page where the buyer pays, for a provider that has one. */
+    checkoutUrl: text('checkout_url'),
+    /** When the provider was last asked about this payment. */
+    checkedAt: timestamp('checked_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
+    check(
+      'payments_failure_valid',
+      sql`${t.failure} in ('declined', 'provider-error', 'abandoned', 'amount-mismatch', 'order-not-payable')`,
+    ),
+    index('payments_open_idx')
+      .on(t.createdAt)
+      .where(sql`${t.status} = 'pending' or ${t.failure} = 'abandoned'`),
     check('payments_status_valid', sql`${t.status} in ('pending', 'succeeded', 'failed')`),
     // At most one successful payment per order, enforced by the database.
     uniqueIndex('payments_one_success_per_order')
       .on(t.orderId)
       .where(sql`${t.status} = 'succeeded'`),
     index('payments_order_idx').on(t.orderId),
+  ],
+);
+
+/** Money that has to go back to a customer. An administrator approves each one. */
+export const refunds = pgTable(
+  'refunds',
+  {
+    id: id(),
+    paymentId: uuid('payment_id')
+      .notNull()
+      .references(() => payments.id),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id),
+    /** What the provider says it received, which is not always what the order costs. */
+    amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
+    currency: text('currency').notNull(),
+    reason: text('reason', { enum: REFUND_REASONS }).notNull(),
+    status: text('status', { enum: REFUND_STATUSES }).notNull().default('requested'),
+    providerRef: text('provider_ref'),
+    /** Why the last try did not work, in the provider's words. */
+    failure: text('failure'),
+    /**
+     * Part of the reference the provider gets. It changes only after the provider itself ended a refund as not done, so
+     * a try whose outcome was unclear is repeated under the same reference and the provider can refuse the copy.
+     */
+    referenceSeq: integer('reference_seq').notNull().default(1),
+    approvedBy: uuid('approved_by').references(() => users.id),
+    approvedAt: timestamp('approved_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    checkedAt: timestamp('checked_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check('refunds_amount_positive', sql`${t.amountMinor} > 0`),
+    check(
+      'refunds_reason_valid',
+      sql`${t.reason} in ('order-cancelled', 'paid-twice', 'amount-mismatch')`,
+    ),
+    check(
+      'refunds_status_valid',
+      sql`${t.status} in ('requested', 'processing', 'succeeded', 'failed')`,
+    ),
+    // One payment is refunded at most once, whatever the application does.
+    uniqueIndex('refunds_payment_uq').on(t.paymentId),
+    index('refunds_order_idx').on(t.orderId),
+    index('refunds_status_idx').on(t.status, t.createdAt),
   ],
 );
 
@@ -322,9 +430,26 @@ export const outboxEvents = pgTable(
     topic: text('topic').notNull(),
     payload: jsonb('payload').notNull(),
     createdAt: createdAt(),
+    /** Set when nothing more will happen by itself: sent, skipped or dismissed. */
     processedAt: timestamp('processed_at', { withTimezone: true }),
+    status: text('status', { enum: OUTBOX_STATUSES }).notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    /** A new one for every claim: a dispatcher that lost its claim can no longer change the event. */
+    lockToken: uuid('lock_token'),
+    lockedUntil: timestamp('locked_until', { withTimezone: true }),
+    /** Committed just before the e-mail is handed to the mail server, cleared when the server refused it. */
+    handedOverAt: timestamp('handed_over_at', { withTimezone: true }),
+    lastError: text('last_error'),
   },
   (t) => [
+    check(
+      'outbox_status_valid',
+      sql`${t.status} in ('pending', 'sending', 'sent', 'skipped', 'uncertain', 'failed', 'dismissed')`,
+    ),
+    index('outbox_due_idx')
+      .on(t.status, t.nextAttemptAt)
+      .where(sql`${t.processedAt} is null`),
     index('outbox_unprocessed_idx')
       .on(t.createdAt)
       .where(sql`${t.processedAt} is null`),
@@ -336,3 +461,6 @@ export type CategoryRow = typeof categories.$inferSelect;
 export type SubCategoryRow = typeof subCategories.$inferSelect;
 export type ProductRow = typeof products.$inferSelect;
 export type OrderRow = typeof orders.$inferSelect;
+export type PaymentRow = typeof payments.$inferSelect;
+export type RefundRow = typeof refunds.$inferSelect;
+export type OutboxEventRow = typeof outboxEvents.$inferSelect;

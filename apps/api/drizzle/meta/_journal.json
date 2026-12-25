@@ -22,6 +22,34 @@
       "when": 1792615947238,
       "tag": "0002_sso_subject_and_platform_admin",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798175531994,
+      "tag": "0003_outbox_dispatch",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798175533686,
+      "tag": "0004_outbox_cutoff",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798175880839,
+      "tag": "0005_hosted_payments_and_refunds",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798175882624,
+      "tag": "0006_refunds_backfill",
+      "breakpoints": true
     }
   ]
 }
