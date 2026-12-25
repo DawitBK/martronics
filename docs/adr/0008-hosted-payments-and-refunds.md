@@ -43,6 +43,7 @@ row becomes `processing`, and that is committed, before the provider is called.
 - If the provider gives no clear answer, the refund stays in progress and is never repeated by itself.
   Ten minutes later an administrator can look at the provider's own site and record that it was made, or
   that it was not. A try after "it was not" uses the **same** reference, so the provider can refuse the copy.
+  Once the provider has accepted a refund, only the provider can end it as not done.
 - When the provider itself ends a refund as not done, the next approval uses a new reference.
 - A refund the provider cannot make from here can be made by hand and recorded, with a note.
 
