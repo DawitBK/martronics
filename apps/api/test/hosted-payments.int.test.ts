@@ -539,6 +539,10 @@ describe('refunds', () => {
     await age('refunds', order.id, '3 minutes');
     await reconcile();
     expect((await refundOf(order.id)).status).toBe('processing');
+    // The provider has it, so nobody can declare it undone and send a second one.
+    await age('refunds', order.id, '1 hour');
+    const undone = await resolve(refund.id, { refunded: false, note: 'takes too long' });
+    expect(undone.body.code).toBe('refund-in-progress');
 
     gateway.onRefundStatus = async (ref) => ({ status: 'succeeded', providerRef: ref });
     await age('refunds', order.id, '3 minutes');

@@ -115,6 +115,14 @@ export class RefundsService {
         throw conflict('refund-done', 'This refund was already made');
       }
       if (current.status === 'processing') {
+        if (current.providerRef && !input.refunded) {
+          // The provider took it on and will say how it ended; giving it a second one now could pay twice.
+          throw conflict(
+            'refund-in-progress',
+            'The provider is still working on this refund',
+            'It accepted the refund and will report how it ends',
+          );
+        }
         const [age] = await tx
           .select({
             settling: sql<boolean>`${refunds.approvedAt} > now() - make_interval(mins => ${UNCLEAR_MINUTES})`,

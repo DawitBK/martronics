@@ -7,6 +7,8 @@ import { fetchWithRetry } from '@/lib/resilient-fetch';
 
 /** Reads a guest may make without signing in (the catalogue). Everything else needs the cookie. */
 const CATALOG_WRITES = new RegExp('^(products|categories|sub-categories|orders)(/|$)');
+/** Paying changes no stock, and a waiting order page asks about its payment every few seconds. */
+const PAYMENTS = /^orders\/[^/]+\/payments(\/|$)/;
 const PUBLIC_READS = [/^products(\/[0-9a-f-]{36})?$/, /^categories$/, /^sub-categories$/];
 
 /**
@@ -41,7 +43,12 @@ async function forward(request: NextRequest, ctx: { params: Promise<{ path: stri
 
   // A change to products, categories or stock (orders take stock) must show in the cached shop pages
   // straight away, not after the cache's own timer.
-  if (upstream.ok && request.method !== 'GET' && CATALOG_WRITES.test(joined)) {
+  if (
+    upstream.ok &&
+    request.method !== 'GET' &&
+    CATALOG_WRITES.test(joined) &&
+    !PAYMENTS.test(joined)
+  ) {
     revalidateTag(CATALOG_TAG, { expire: 0 });
   }
 
