@@ -10,7 +10,9 @@
  */
 import { randomBytes } from 'node:crypto';
 import { startFakeChapa } from './fake-chapa.mjs';
+import { startMailCatcher } from './mail-catcher.mjs';
 import {
+  pg,
   recreateDatabase,
   run,
   scratchDatabase,
@@ -28,6 +30,7 @@ const WEB_PORT = 3101;
 const HOSTED_API_PORT = 3102;
 const HOSTED_WEB_PORT = 3103;
 const CHAPA_PORT = 3104;
+const MAIL_PORT = 3105;
 const API = `http://127.0.0.1:${API_PORT}`;
 const WEB = `http://127.0.0.1:${WEB_PORT}`;
 const HOSTED_API = `http://127.0.0.1:${HOSTED_API_PORT}`;
@@ -112,12 +115,17 @@ const sessionFor = async (creds) => {
 async function main() {
   process.stdout.write(`Smoke test against ${dbName}\n`);
   await recreateDatabase(database);
+  const mail = await startMailCatcher(MAIL_PORT);
   const apiEnv = {
     DATABASE_URL: databaseUrl,
     JWT_SECRET: randomBytes(32).toString('hex'),
     PORT: String(API_PORT),
     NODE_ENV: 'production',
     LOG_LEVEL: 'warn',
+    WEB_URL: WEB,
+    SMTP_URL: mail.url,
+    MAIL_FROM: 'Martronics <shop@smoke.test>',
+    OUTBOX_POLL_MS: '200',
   };
   run('apps/api/dist/db/migrate.js', [], apiEnv);
   run('apps/api/dist/bootstrap-admin.js', [], {
@@ -125,7 +133,7 @@ async function main() {
     ADMIN_EMAIL: ADMIN.email,
     ADMIN_PASSWORD: ADMIN.password,
   });
-  start('api', 'apps/api/dist/main.js', [], apiEnv);
+  const firstApi = start('api', 'apps/api/dist/main.js', [], apiEnv);
   await waitFor(`${API}/health/ready`, 'API');
   startWeb('web', WEB_PORT, { API_URL: API, SITE_URL: WEB });
   await waitFor(`${WEB}/login`, 'web app');
@@ -288,14 +296,85 @@ async function main() {
   const done = await c.get(`/orders/${o1.json?.id}`);
   check('the customer sees it fulfilled', done.text.includes('fulfilled'));
 
-  await hostedPayments(apiEnv, product.json.id);
+  // --- the customer heard about it, once each
+  const number = o1.json?.number;
+  const expected = [
+    `Order ${number} received`,
+    `Order ${number} is paid`,
+    `Order ${number} is fulfilled`,
+  ];
+  await until(() => mail.to(CUSTOMER.email).length >= 3);
+  check(
+    'the customer got one e-mail for each step',
+    JSON.stringify(mail.to(CUSTOMER.email)) === JSON.stringify(expected),
+    JSON.stringify(mail.to(CUSTOMER.email)),
+  );
+  check(
+    'the e-mail leads to the order',
+    mail.mails[0]?.text.replace(/=\r\n/g, '').includes(`/orders/${o1.json?.id}`),
+  );
+  await killedWhileSending({ mail, firstApi, apiEnv, a, c, productId: product.json.id });
+
+  await hostedPayments(apiEnv, product.json.id, mail);
+  mail.close();
+}
+
+async function until(done, ms = 10_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await done()) return true;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return false;
+}
+
+/** The API is killed after the mail server got an e-mail and before it could answer. */
+async function killedWhileSending({ mail, firstApi, apiEnv, a, c, productId }) {
+  mail.silent = true;
+  await c.bff('PUT', `/cart/items/${productId}`, { quantity: 1 });
+  const order = (await c.bff('POST', '/orders', {})).json;
+  const copies = () => mail.mails.filter((m) => m.subject === `Order ${order.number} received`);
+  await until(() => copies().length > 0);
+  firstApi.kill('SIGKILL');
+  await until(() => firstApi.signalCode !== null);
+  mail.silent = false;
+
+  // Five minutes later: the claim of the dead process has run out.
+  const db = new pg.Client({ connectionString: databaseUrl });
+  await db.connect();
+  await db.query(
+    `update outbox_events set locked_until = now() - interval '1 second' where status = 'sending'`,
+  );
+  start('api again', 'apps/api/dist/main.js', [], apiEnv);
+  await waitFor(`${API}/health/ready`, 'API after the kill');
+  const statusOf = async () =>
+    (
+      await db.query(
+        `select status from outbox_events where topic = 'order.placed' and payload->>'orderId' = $1`,
+        [order.id],
+      )
+    ).rows[0]?.status;
+  await until(async () => (await statusOf()) !== 'sending');
+  check('an e-mail cut off by a crash is marked uncertain', (await statusOf()) === 'uncertain');
+  // The order after it still goes out, so the dispatcher had its chance to repeat the uncertain one.
+  await c.bff('POST', `/orders/${order.id}/cancel`, {});
+  await until(() => mail.to(CUSTOMER.email).includes(`Order ${order.number} is cancelled`));
+  check('and the customer has one copy, not two', copies().length === 1, `${copies().length}`);
+  const page = await a.get('/admin/messages');
+  check('the administrator sees it waiting', page.text.includes('Uncertain'));
+  const events = (await a.bff('GET', '/outbox-events?status=attention')).json;
+  const event = events?.items?.find((e) => e.orderId === order.id);
+  await a.bff('POST', `/outbox-events/${event?.id}/retry`, {});
+  await until(() => copies().length > 1);
+  check('and can send it again', copies().length === 2, `${copies().length}`);
+  await db.end();
 }
 
 /**
  * The same shop with a payment provider that has its own page: a stand-in for Chapa that speaks its
  * protocol. A second API and web server run on the same database, because production refuses a stand-in.
  */
-async function hostedPayments(apiEnv, productId) {
+async function hostedPayments(apiEnv, productId, mail) {
   const chapa = {
     secretKey: 'CHASECK_TEST-smoke-only',
     webhookSecret: randomBytes(16).toString('hex'),
@@ -401,6 +480,22 @@ async function hostedPayments(apiEnv, productId) {
   await fake.notify(reported);
   const refunded = await c.get(`/orders/${late.id}`);
   check('the customer sees it refunded', refunded.text.includes('Refunded'));
+  const lateNumber = (await c.bff('GET', `/orders/${late.id}`)).json?.number;
+  const aboutLate = () => mail.to(CUSTOMER.email).filter((subject) => subject.includes(lateNumber));
+  await until(() => aboutLate().length >= 4);
+  check(
+    'and got one e-mail for each step, with two servers sending',
+    JSON.stringify(aboutLate().sort()) ===
+      JSON.stringify(
+        [
+          `Order ${lateNumber} received`,
+          `Order ${lateNumber} is cancelled`,
+          `We will refund a payment for order ${lateNumber}`,
+          `Your refund for order ${lateNumber}`,
+        ].sort(),
+      ),
+    JSON.stringify(aboutLate()),
+  );
   fake.close();
 }
 
