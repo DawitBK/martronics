@@ -22,6 +22,20 @@
       "when": 1792615947238,
       "tag": "0002_sso_subject_and_platform_admin",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798175531994,
+      "tag": "0003_outbox_dispatch",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798175533686,
+      "tag": "0004_outbox_cutoff",
+      "breakpoints": true
     }
   ]
 }

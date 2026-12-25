@@ -33,3 +33,22 @@ describe('OIDC_INTERNAL_URL', () => {
     expect(parse({ OIDC_INTERNAL_URL: value }).success).toBe(false);
   });
 });
+
+describe('mail settings', () => {
+  const mail = {
+    SMTP_URL: 'smtp://localhost:1025',
+    MAIL_FROM: 'Shop <shop@example.test>',
+    WEB_URL: 'https://shop.example.test/',
+  };
+
+  it('are optional, and complete when given', () => {
+    expect(parse({}).success).toBe(true);
+    expect(parse(mail).data?.WEB_URL).toBe('https://shop.example.test');
+  });
+
+  it.each(['MAIL_FROM', 'WEB_URL'] as const)('need %s with SMTP_URL', (name) => {
+    const result = parse(Object.fromEntries(Object.entries(mail).filter(([key]) => key !== name)));
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual([name]);
+  });
+});

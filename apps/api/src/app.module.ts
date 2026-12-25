@@ -8,12 +8,16 @@ import type { PaymentProvider } from './orders/payment-provider.js';
 import { DbModule, POOL } from './db/db.module.js';
 import { OpenApiController } from './openapi.js';
 import { OrdersModule } from './orders/orders.module.js';
+import type { Mailer } from './outbox/mailer.js';
+import type { OutboxOptions } from './outbox/outbox.dispatcher.js';
+import { OutboxModule } from './outbox/outbox.module.js';
 
 @Module({})
 export class AppModule {
   static register(
     databaseUrl: string,
     auth: AuthConfig,
+    outbox: { options: OutboxOptions; mailer: Mailer },
     paymentProvider?: PaymentProvider,
   ): DynamicModule {
     return {
@@ -31,6 +35,7 @@ export class AppModule {
         }),
         CatalogModule,
         OrdersModule.register(paymentProvider),
+        OutboxModule.register(outbox.options, outbox.mailer),
       ],
       controllers: [OpenApiController],
     };

@@ -44,6 +44,13 @@ import {
   paymentSchema,
 } from './orders/orders.contract.js';
 
+import {
+  listOutboxQuerySchema,
+  outboxEventPageSchema,
+  outboxEventSchema,
+  outboxParamsSchema,
+} from './outbox/outbox.contract.js';
+
 type Access = 'public' | 'user' | 'staff' | 'admin';
 
 const ACCESS_NOTE: Record<Access, string> = {
@@ -414,6 +421,34 @@ export function openApiDocument(): Record<string, unknown> {
       ...tag('orders'),
       request: { params: idParamsSchema },
       responses: { 200: { description: 'Payments', schema: z.array(paymentSchema) } },
+    }),
+
+    def('admin', {
+      method: 'get',
+      path: `${A}/outbox-events`,
+      operationId: 'listOutboxEvents',
+      summary: 'Order events and whether their e-mail reached the customer',
+      ...tag('operations'),
+      request: { query: listOutboxQuerySchema },
+      responses: { 200: { description: 'A page', schema: outboxEventPageSchema } },
+    }),
+    def('admin', {
+      method: 'post',
+      path: `${A}/outbox-events/{id}/retry`,
+      operationId: 'retryOutboxEvent',
+      summary: 'Send a failed or uncertain event again',
+      ...tag('operations'),
+      request: { params: outboxParamsSchema },
+      responses: { 200: { description: 'The event', schema: outboxEventSchema } },
+    }),
+    def('admin', {
+      method: 'post',
+      path: `${A}/outbox-events/{id}/dismiss`,
+      operationId: 'dismissOutboxEvent',
+      summary: 'Close a failed or uncertain event without sending it',
+      ...tag('operations'),
+      request: { params: outboxParamsSchema },
+      responses: { 200: { description: 'The event', schema: outboxEventSchema } },
     }),
   ].forEach((r) => registry.add(r));
 

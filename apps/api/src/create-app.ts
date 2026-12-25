@@ -5,11 +5,14 @@ import type { Logger } from 'pino';
 import { AppModule } from './app.module.js';
 import type { Env } from './config.js';
 import type { PaymentProvider } from './orders/payment-provider.js';
+import { NoMailer, type Mailer } from './outbox/mailer.js';
 
 export interface AppOptions {
   logger?: Logger;
   /** Replace the default (approve-everything) payment provider. */
   paymentProvider?: PaymentProvider;
+  /** Replace the mailer that the environment asks for. */
+  mailer?: Mailer;
 }
 
 /** Build the application. Shared by `main.ts` and the integration tests. */
@@ -30,6 +33,14 @@ export async function createApp(env: Env, options: AppOptions = {}): Promise<INe
                 internalUrl: env.OIDC_INTERNAL_URL,
               }
             : undefined,
+      },
+      {
+        options: {
+          pollMs: env.OUTBOX_POLL_MS,
+          maxAgeHours: env.OUTBOX_MAX_AGE_HOURS,
+          webUrl: env.WEB_URL,
+        },
+        mailer: options.mailer ?? new NoMailer(),
       },
       options.paymentProvider,
     ),

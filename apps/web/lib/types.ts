@@ -89,3 +89,17 @@ export interface Payment {
   status: 'pending' | 'succeeded' | 'failed';
   createdAt: string;
 }
+
+/** An order event and whether its e-mail reached the customer (administrators only). */
+export interface OutboxEvent {
+  id: number;
+  topic: string;
+  orderId: string | null;
+  orderNumber: string | null;
+  status: 'pending' | 'sending' | 'sent' | 'skipped' | 'uncertain' | 'failed' | 'dismissed';
+  attempts: number;
+  lastError: string | null;
+  nextAttemptAt: string;
+  createdAt: string;
+  processedAt: string | null;
+}

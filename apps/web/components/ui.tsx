@@ -21,6 +21,7 @@ export function statusTone(status: string): Tone {
     case 'paid':
     case 'fulfilled':
     case 'succeeded':
+    case 'sent':
     case 'active':
       return 'good';
     case 'cancelled':
@@ -28,6 +29,8 @@ export function statusTone(status: string): Tone {
       return 'bad';
     case 'pending_payment':
     case 'pending':
+    case 'sending':
+    case 'uncertain':
       return 'warn';
     case 'archived':
     default:

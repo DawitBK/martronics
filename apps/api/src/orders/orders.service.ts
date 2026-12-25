@@ -11,11 +11,11 @@ import {
   CURRENCY,
   orderItems,
   orders,
-  outboxEvents,
   payments,
   products,
   type OrderRow,
 } from '../db/schema.js';
+import { enqueue } from '../outbox/enqueue.js';
 import type { CreatePayment, ListOrdersQuery, OrderDto, PaymentDto } from './orders.contract.js';
 import { PAYMENT_PROVIDER, type PaymentProvider } from './payment-provider.js';
 
@@ -65,10 +65,6 @@ type Settlement =
   | { kind: 'orphaned' };
 
 const isStaff = (p: Principal) => p.role === 'manager' || p.role === 'admin';
-
-async function enqueue(tx: Tx, topic: string, payload: Record<string, unknown>): Promise<void> {
-  await tx.insert(outboxEvents).values({ topic, payload });
-}
 
 @Injectable()
 export class OrdersService {

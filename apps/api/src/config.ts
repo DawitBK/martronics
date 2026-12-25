@@ -1,7 +1,7 @@
 import { baseEnvSchema } from '@martronics/kit';
 import { z } from 'zod';
 
-export const envSchema = baseEnvSchema.extend({
+const settings = baseEnvSchema.extend({
   DATABASE_URL: z
     .string()
     .min(1)
@@ -26,6 +26,33 @@ export const envSchema = baseEnvSchema.extend({
     .int()
     .min(3600)
     .default(60 * 60 * 24 * 14),
+  /** The public address of the storefront: the links in e-mails, and where buyers return to after paying. */
+  WEB_URL: z
+    .url({ protocol: /^https?$/, error: 'must be an absolute http or https URL' })
+    .transform((value) => value.replace(/\/+$/, ''))
+    .optional(),
+  /** The mail server, smtp:// or smtps:// with its credentials. Without it no e-mail is sent. */
+  SMTP_URL: z
+    .string()
+    .regex(/^smtps?:\/\//, 'must be an smtp:// or smtps:// URL')
+    .optional(),
+  /** The sender of every e-mail, for example `Martronics <shop@example.com>`. */
+  MAIL_FROM: z.string().min(3).optional(),
+  /** How often new order events are looked for, in milliseconds; 0 turns the background loop off. */
+  OUTBOX_POLL_MS: z.coerce.number().int().min(0).default(5_000),
+  /** An event that waited longer than this before its first try is recorded as skipped, not e-mailed. */
+  OUTBOX_MAX_AGE_HOURS: z.coerce.number().int().min(1).default(72),
+});
+
+/** Settings that only make sense together fail at boot when one is missing. */
+export const envSchema = settings.superRefine((env, ctx) => {
+  if (env.SMTP_URL) {
+    for (const name of ['MAIL_FROM', 'WEB_URL'] as const) {
+      if (!env[name]) {
+        ctx.addIssue({ code: 'custom', path: [name], message: 'is required with SMTP_URL' });
+      }
+    }
+  }
 });
 
 export type Env = z.output<typeof envSchema>;

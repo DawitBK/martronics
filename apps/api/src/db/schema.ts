@@ -23,6 +23,28 @@ export const ORDER_STATUSES = ['pending_payment', 'paid', 'fulfilled', 'cancelle
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 export const PAYMENT_STATUSES = ['pending', 'succeeded', 'failed'] as const;
 
+/**
+ * Where an outbox event is on its way to the customer:
+ * - `pending`: waiting for its turn (or for its next try);
+ * - `sending`: claimed by a dispatcher until `locked_until`;
+ * - `sent`: the mail server accepted the e-mail;
+ * - `skipped`: there was nothing to send, `last_error` says why;
+ * - `uncertain`: the dispatcher stopped between handing the e-mail over and hearing the answer, so it
+ *   may or may not have gone out; it is never sent again without an administrator;
+ * - `failed`: every try was refused;
+ * - `dismissed`: an administrator closed a failed or uncertain event without sending it again.
+ */
+export const OUTBOX_STATUSES = [
+  'pending',
+  'sending',
+  'sent',
+  'skipped',
+  'uncertain',
+  'failed',
+  'dismissed',
+] as const;
+export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
+
 export const CURRENCY = 'ETB';
 
 const id = () =>
@@ -322,9 +344,26 @@ export const outboxEvents = pgTable(
     topic: text('topic').notNull(),
     payload: jsonb('payload').notNull(),
     createdAt: createdAt(),
+    /** Set when nothing more will happen by itself: sent, skipped or dismissed. */
     processedAt: timestamp('processed_at', { withTimezone: true }),
+    status: text('status', { enum: OUTBOX_STATUSES }).notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    /** A new one for every claim: a dispatcher that lost its claim can no longer change the event. */
+    lockToken: uuid('lock_token'),
+    lockedUntil: timestamp('locked_until', { withTimezone: true }),
+    /** Committed just before the e-mail is handed to the mail server, cleared when the server refused it. */
+    handedOverAt: timestamp('handed_over_at', { withTimezone: true }),
+    lastError: text('last_error'),
   },
   (t) => [
+    check(
+      'outbox_status_valid',
+      sql`${t.status} in ('pending', 'sending', 'sent', 'skipped', 'uncertain', 'failed', 'dismissed')`,
+    ),
+    index('outbox_due_idx')
+      .on(t.status, t.nextAttemptAt)
+      .where(sql`${t.processedAt} is null`),
     index('outbox_unprocessed_idx')
       .on(t.createdAt)
       .where(sql`${t.processedAt} is null`),
@@ -336,3 +375,4 @@ export type CategoryRow = typeof categories.$inferSelect;
 export type SubCategoryRow = typeof subCategories.$inferSelect;
 export type ProductRow = typeof products.$inferSelect;
 export type OrderRow = typeof orders.$inferSelect;
+export type OutboxEventRow = typeof outboxEvents.$inferSelect;
