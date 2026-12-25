@@ -31,6 +31,12 @@ function paymentProviderFrom(env: Env): PaymentProvider {
 export const paymentsAreSimulated = (env: Env): boolean =>
   env.PAYMENT_PROVIDER === 'test' || isChapaTestKey(env.CHAPA_SECRET_KEY ?? '');
 
+function mailerFrom(env: Env): Mailer {
+  // Better no start than a shop that looks as if it sends e-mail and does not.
+  if (env.SMTP_URL) throw new Error('SMTP_URL is set, but this version has no mail client yet');
+  return new NoMailer();
+}
+
 /** Build the application. Shared by `main.ts` and the integration tests. */
 export async function createApp(env: Env, options: AppOptions = {}): Promise<INestApplication> {
   const app = await NestFactory.create(
@@ -56,7 +62,7 @@ export async function createApp(env: Env, options: AppOptions = {}): Promise<INe
           maxAgeHours: env.OUTBOX_MAX_AGE_HOURS,
           webUrl: env.WEB_URL,
         },
-        mailer: options.mailer ?? new NoMailer(),
+        mailer: options.mailer ?? mailerFrom(env),
       },
       {
         options: {
