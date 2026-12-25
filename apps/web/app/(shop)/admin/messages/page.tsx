@@ -14,6 +14,8 @@ const TOPICS: Record<string, string> = {
   'order.paid': 'Order paid',
   'order.cancelled': 'Order cancelled',
   'order.fulfilled': 'Order fulfilled',
+  'payment.refund-required': 'Refund announced',
+  'payment.refunded': 'Refund made',
 };
 
 const STATUSES: Record<OutboxEvent['status'], string> = {

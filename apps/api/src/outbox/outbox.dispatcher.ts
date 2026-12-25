@@ -7,8 +7,16 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
+import { z } from 'zod';
 import { DB, type Database } from '../db/db.module.js';
-import { orderItems, orders, outboxEvents, users, type OutboxEventRow } from '../db/schema.js';
+import {
+  orderItems,
+  orders,
+  outboxEvents,
+  REFUND_REASONS,
+  users,
+  type OutboxEventRow,
+} from '../db/schema.js';
 import { MAILER, MailRefusedError, type Mailer, type MailMessage } from './mailer.js';
 import { orderEmail } from './messages.js';
 
@@ -28,6 +36,12 @@ const MAX_ATTEMPTS = 7;
 const LEASE_SECONDS = 300;
 /** 30 s, 2 min, 8 min, 32 min, 2 h, 6 h. */
 const pauseSeconds = (attempts: number) => Math.min(30 * 4 ** (attempts - 1), 6 * 3600);
+
+const refundFactsSchema = z.object({
+  amountMinor: z.number().int(),
+  currency: z.string(),
+  reason: z.enum(REFUND_REASONS),
+});
 
 type Prepared = { mail: MailMessage } | { skip: string };
 
@@ -268,11 +282,9 @@ export class OutboxDispatcher implements OnModuleInit, OnModuleDestroy {
       .from(orderItems)
       .where(eq(orderItems.orderId, order.id))
       .orderBy(asc(orderItems.id));
-    const draft = orderEmail(event.topic, {
-      ...order,
-      items,
-      link: this.options.webUrl ? `${this.options.webUrl}/orders/${order.id}` : null,
-    });
+    const refund = refundFactsSchema.safeParse(event.payload).data;
+    const link = this.options.webUrl ? `${this.options.webUrl}/orders/${order.id}` : null;
+    const draft = orderEmail(event.topic, { ...order, items, link }, refund);
     if (!draft) return { skip: 'This event has no e-mail' };
     return {
       mail: {

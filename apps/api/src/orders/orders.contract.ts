@@ -1,6 +1,12 @@
 import { pageSchema, paginationQuerySchema, sortQuerySchema } from '@martronics/kit';
 import { z } from 'zod';
-import { ORDER_STATUSES, PAYMENT_STATUSES } from '../db/schema.js';
+import {
+  ORDER_STATUSES,
+  PAYMENT_FAILURES,
+  PAYMENT_STATUSES,
+  REFUND_REASONS,
+  REFUND_STATUSES,
+} from '../db/schema.js';
 
 export const idParamsSchema = z.object({ id: z.uuid() });
 
@@ -60,6 +66,59 @@ export const paymentSchema = z.object({
   currency: z.string(),
   method: z.string(),
   status: z.enum(PAYMENT_STATUSES),
+  failure: z.enum(PAYMENT_FAILURES).nullable(),
+  checkoutUrl: z
+    .string()
+    .nullable()
+    .describe('While the payment is pending: the page of the provider where the buyer pays'),
+  refund: z
+    .object({
+      status: z.enum(REFUND_STATUSES),
+      amountMinor: z.number().int(),
+      currency: z.string(),
+    })
+    .nullable()
+    .describe('Money of this payment that goes back to the buyer'),
   createdAt: z.iso.datetime(),
 });
 export type PaymentDto = z.output<typeof paymentSchema>;
+
+export const webhookParamsSchema = z.object({
+  provider: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/),
+});
+export const webhookResultSchema = z.object({ received: z.literal(true) });
+
+export const refundSchema = z.object({
+  id: z.uuid(),
+  orderId: z.uuid(),
+  orderNumber: z.string(),
+  paymentId: z.uuid(),
+  amountMinor: z.number().int().min(1),
+  currency: z.string(),
+  reason: z.enum(REFUND_REASONS),
+  status: z.enum(REFUND_STATUSES),
+  failure: z.string().nullable(),
+  approvedAt: z.iso.datetime().nullable(),
+  completedAt: z.iso.datetime().nullable(),
+  createdAt: z.iso.datetime(),
+});
+export type RefundDto = z.output<typeof refundSchema>;
+export const refundPageSchema = pageSchema(refundSchema);
+
+export const listRefundsQuerySchema = paginationQuerySchema.extend({
+  status: z.enum(REFUND_STATUSES).optional(),
+});
+export type ListRefundsQuery = z.output<typeof listRefundsQuerySchema>;
+
+export const resolveRefundSchema = z
+  .object({
+    refunded: z.boolean().describe('True when the money went back, false when it did not'),
+    note: z
+      .string()
+      .trim()
+      .min(3)
+      .max(500)
+      .describe('Where this was looked up; kept in the audit log'),
+  })
+  .strict();
+export type ResolveRefund = z.output<typeof resolveRefundSchema>;

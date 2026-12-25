@@ -13,6 +13,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     ['/admin/orders', 'Orders'],
     ...(user.role === 'admin'
       ? [
+          ['/admin/refunds', 'Refunds'],
           ['/admin/messages', 'E-mails'],
           ['/admin/users', 'Users'],
         ]

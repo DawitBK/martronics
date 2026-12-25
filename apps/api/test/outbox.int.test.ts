@@ -279,7 +279,7 @@ describe('what is not sent', () => {
     expect(await eventOf(order.id, 'order.placed')).toMatchObject({ status: 'skipped' });
   });
 
-  it('closes everything recorded before order e-mails existed (the cut-off migration)', async () => {
+  it('closes everything recorded before order e-mails existed, but keeps the refunds owed (the migrations)', async () => {
     const url = new URL(process.env['DATABASE_URL']!);
     const name = `${url.pathname.slice(1)}_cutoff`;
     await ctx.pool.query(`drop database if exists "${name}"`);
@@ -302,6 +302,21 @@ describe('what is not sent', () => {
       await pool.query(
         `insert into outbox_events (topic, payload, created_at) values ('order.placed', '{}', now())`,
       );
+      // A charge for a cancelled order, from the time when that was only written to the outbox.
+      const { rows: owed } = await pool.query(`
+        with u as (
+          insert into users (email, password_hash, first_name, last_name)
+          values ('old@example.test', 'x', 'Old', 'Customer') returning id
+        ), o as (
+          insert into orders (number, user_id, status, total_minor)
+          select 'MT-1', id, 'cancelled', 7500 from u returning id
+        ), p as (
+          insert into payments (order_id, amount_minor, method, provider, status)
+          select id, 7500, 'card', 'test', 'failed' from o returning id, order_id
+        )
+        insert into outbox_events (topic, payload)
+        select 'payment.refund-required', jsonb_build_object('orderId', order_id, 'paymentId', id)
+        from p returning payload->>'paymentId' as payment_id`);
 
       await runMigrations(url.toString());
       await pool.query(`insert into outbox_events (topic, payload) values ('order.paid', '{}')`);
@@ -315,7 +330,26 @@ describe('what is not sent', () => {
           last_error: 'Recorded before order e-mails existed',
           closed: true,
         },
+        {
+          topic: 'payment.refund-required',
+          status: 'skipped',
+          last_error: 'Recorded before order e-mails existed',
+          closed: true,
+        },
         { topic: 'order.paid', status: 'pending', last_error: null, closed: false },
+      ]);
+      const refunds = await pool.query(
+        `select r.payment_id, r.amount_minor, r.reason, r.status, p.failure
+         from refunds r join payments p on p.id = r.payment_id`,
+      );
+      expect(refunds.rows).toEqual([
+        {
+          payment_id: owed[0].payment_id,
+          amount_minor: '7500',
+          reason: 'order-cancelled',
+          status: 'requested',
+          failure: 'order-not-payable',
+        },
       ]);
     } finally {
       await pool.end();

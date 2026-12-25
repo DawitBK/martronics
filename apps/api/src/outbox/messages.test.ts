@@ -35,6 +35,15 @@ describe('order e-mails', () => {
     expect(orderEmail('order.paid', { ...facts, link: null })!.text).not.toContain('See the order');
   });
 
+  it('says how much is refunded, and why, from the refund and not from the order', () => {
+    const refund = { amountMinor: 5_000, currency: 'USD', reason: 'amount-mismatch' } as const;
+    const announced = orderEmail('payment.refund-required', facts, refund)!;
+    expect(announced.text).toContain('We received USD 50.00 for order MT-1000');
+    expect(announced.text).toContain('still unpaid');
+    expect(orderEmail('payment.refunded', facts, refund)!.text).toContain('refunded USD 50.00');
+    expect(orderEmail('payment.refunded', facts)).toBeNull();
+  });
+
   it('has nothing to say about an event it does not know', () => {
     expect(orderEmail('something.else', facts)).toBeNull();
   });

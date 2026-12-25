@@ -36,6 +36,20 @@
       "when": 1798175533686,
       "tag": "0004_outbox_cutoff",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798175880839,
+      "tag": "0005_hosted_payments_and_refunds",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798175882624,
+      "tag": "0006_refunds_backfill",
+      "breakpoints": true
     }
   ]
 }

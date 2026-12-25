@@ -36,6 +36,7 @@ export async function startContext(
     JWT_SECRET: 'test-secret-test-secret-test-secret-123456',
     // Background loops stay off: a test runs the work it wants to look at.
     OUTBOX_POLL_MS: '0',
+    PAYMENT_CHECK_MS: '0',
     WEB_URL: 'https://shop.example.test',
     ...options.env,
   });

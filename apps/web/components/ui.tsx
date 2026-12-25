@@ -30,6 +30,8 @@ export function statusTone(status: string): Tone {
     case 'pending_payment':
     case 'pending':
     case 'sending':
+    case 'requested':
+    case 'processing':
     case 'uncertain':
       return 'warn';
     case 'archived':

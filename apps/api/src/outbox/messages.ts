@@ -1,3 +1,5 @@
+import type { RefundReason } from '../db/schema.js';
+
 export interface OrderFacts {
   number: string;
   totalMinor: number;
@@ -6,6 +8,13 @@ export interface OrderFacts {
   items: { productName: string; quantity: number; unitPriceMinor: number }[];
   /** The order page in the storefront, or null when the shop's address is not configured. */
   link: string | null;
+}
+
+/** What a refund event carries besides the order. */
+export interface RefundFacts {
+  amountMinor: number;
+  currency: string;
+  reason: RefundReason;
 }
 
 export interface Draft {
@@ -33,8 +42,14 @@ const letter = (facts: OrderFacts, paragraphs: string[], linkText: string): stri
     'Martronics',
   ].join('\n\n');
 
+const WHY_REFUNDED: Record<RefundReason, string> = {
+  'order-cancelled': 'but the order was already cancelled',
+  'paid-twice': 'but the order was already paid',
+  'amount-mismatch': 'but that is not what the order costs, so the order is still unpaid',
+};
+
 /** The e-mail a customer gets for an order event, or null when the event has nothing to tell them. */
-export function orderEmail(topic: string, facts: OrderFacts): Draft | null {
+export function orderEmail(topic: string, facts: OrderFacts, refund?: RefundFacts): Draft | null {
   switch (topic) {
     case 'order.placed':
       return {
@@ -77,6 +92,30 @@ export function orderEmail(topic: string, facts: OrderFacts): Draft | null {
         text: letter(
           facts,
           [`Your order ${facts.number} has been fulfilled. Thank you!`, lines(facts)],
+          'See the order',
+        ),
+      };
+    case 'payment.refund-required':
+      if (!refund) return null;
+      return {
+        subject: `We will refund a payment for order ${facts.number}`,
+        text: letter(
+          facts,
+          [
+            `We received ${money(refund.amountMinor, refund.currency)} for order ${facts.number}, ${WHY_REFUNDED[refund.reason]}. We will send the money back to you and tell you when that is done. You do not need to do anything.`,
+          ],
+          'See the order',
+        ),
+      };
+    case 'payment.refunded':
+      if (!refund) return null;
+      return {
+        subject: `Your refund for order ${facts.number}`,
+        text: letter(
+          facts,
+          [
+            `We refunded ${money(refund.amountMinor, refund.currency)} for order ${facts.number}. It can take a few days before your bank or wallet shows it.`,
+          ],
           'See the order',
         ),
       };

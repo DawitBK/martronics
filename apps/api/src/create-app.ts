@@ -4,7 +4,7 @@ import { applyKit } from '@martronics/kit';
 import type { Logger } from 'pino';
 import { AppModule } from './app.module.js';
 import type { Env } from './config.js';
-import type { PaymentProvider } from './orders/payment-provider.js';
+import { TestPaymentProvider, type PaymentProvider } from './orders/payment-provider.js';
 import { NoMailer, type Mailer } from './outbox/mailer.js';
 
 export interface AppOptions {
@@ -42,9 +42,17 @@ export async function createApp(env: Env, options: AppOptions = {}): Promise<INe
         },
         mailer: options.mailer ?? new NoMailer(),
       },
-      options.paymentProvider,
+      {
+        options: {
+          webUrl: env.WEB_URL,
+          checkMs: env.PAYMENT_CHECK_MS,
+          allowHttpCheckout: env.NODE_ENV !== 'production',
+        },
+        provider: options.paymentProvider ?? new TestPaymentProvider(),
+      },
     ),
-    { logger: env.NODE_ENV === 'test' ? false : ['error', 'warn'] },
+    // The signature of a payment webhook covers the exact bytes that arrived.
+    { rawBody: true, logger: env.NODE_ENV === 'test' ? false : ['error', 'warn'] },
   );
   applyKit(app, options.logger);
   await app.init();

@@ -42,6 +42,8 @@ const settings = baseEnvSchema.extend({
   OUTBOX_POLL_MS: z.coerce.number().int().min(0).default(5_000),
   /** An event that waited longer than this before its first try is recorded as skipped, not e-mailed. */
   OUTBOX_MAX_AGE_HOURS: z.coerce.number().int().min(1).default(72),
+  /** How often open payments and refunds are looked at in the background, in milliseconds; 0 turns it off. */
+  PAYMENT_CHECK_MS: z.coerce.number().int().min(0).default(60_000),
 });
 
 /** Settings that only make sense together fail at boot when one is missing. */
