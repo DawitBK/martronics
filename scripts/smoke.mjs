@@ -8,28 +8,33 @@
  *
  * Needs a build first. The database name must end in `_smoke`; it is dropped and recreated.
  */
-import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
+import { startFakeChapa } from './fake-chapa.mjs';
+import {
+  recreateDatabase,
+  run,
+  scratchDatabase,
+  start,
+  startWeb,
+  stopAll,
+  waitFor,
+} from './stack.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const pg = createRequire(path.join(root, 'apps/api/package.json'))('pg');
-const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl) throw new Error('DATABASE_URL is required');
-const dbName = decodeURIComponent(new URL(databaseUrl).pathname.slice(1));
-if (!dbName.endsWith('_smoke'))
-  throw new Error(`Refusing to recreate "${dbName}": it must end in _smoke`);
+const database = scratchDatabase('_smoke');
+const { databaseUrl, dbName } = database;
 
 const API_PORT = 3100;
 const WEB_PORT = 3101;
+const HOSTED_API_PORT = 3102;
+const HOSTED_WEB_PORT = 3103;
+const CHAPA_PORT = 3104;
 const API = `http://127.0.0.1:${API_PORT}`;
 const WEB = `http://127.0.0.1:${WEB_PORT}`;
+const HOSTED_API = `http://127.0.0.1:${HOSTED_API_PORT}`;
+const HOSTED_WEB = `http://127.0.0.1:${HOSTED_WEB_PORT}`;
 const ADMIN = { email: 'admin@smoke.test', password: 'a long smoke passphrase' };
 const CUSTOMER = { email: 'customer@smoke.test', password: 'another long smoke passphrase' };
 
-const children = [];
 let failures = 0;
 const results = [];
 
@@ -41,78 +46,8 @@ function check(name, ok, detail = '') {
   );
 }
 
-function run(file, args, env) {
-  const r = spawnSync(process.execPath, [file, ...args], {
-    cwd: root,
-    env: { ...process.env, ...env },
-    encoding: 'utf8',
-  });
-  if (r.status !== 0) throw new Error(`${file} failed:\n${r.stdout}\n${r.stderr}`);
-}
-
-function start(name, file, args, env, cwd = root) {
-  const child = spawn(process.execPath, [file, ...args], {
-    cwd,
-    env: { ...process.env, ...env },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let log = '';
-  child.stdout.on('data', (d) => (log += d));
-  child.stderr.on('data', (d) => (log += d));
-  child.on('exit', (code) => {
-    if (code && code !== 0 && code !== null)
-      process.stdout.write(`${name} exited ${code}\n${log.slice(-2000)}\n`);
-  });
-  children.push(child);
-  return () => log;
-}
-
-async function waitFor(url, label, ms = 60_000) {
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
-    try {
-      const res = await fetch(url, { redirect: 'manual' });
-      if (res.status < 500) return;
-    } catch {
-      /* not up yet */
-    }
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  throw new Error(`${label} did not come up at ${url}`);
-}
-
-async function recreateDatabase() {
-  const admin = new URL(databaseUrl);
-  admin.pathname = '/postgres';
-  const client = new pg.Client({ connectionString: admin.toString() });
-  await client.connect();
-  try {
-    await client.query(
-      'select pg_terminate_backend(pid) from pg_stat_activity where datname = $1 and pid <> pg_backend_pid()',
-      [dbName],
-    );
-    await client.query(`drop database if exists "${dbName}"`);
-    await client.query(`create database "${dbName}"`);
-  } finally {
-    await client.end();
-  }
-  const db = new pg.Client({ connectionString: databaseUrl });
-  await db.connect();
-  try {
-    const { rows } = await db.query("select current_setting('server_version_num')::int as v");
-    if (rows[0].v < 180000) {
-      // PostgreSQL 18 has uuidv7(); an older local server gets an equivalent for the smoke run.
-      await db.query(`create or replace function uuidv7() returns uuid language sql volatile as $$
-        select encode(set_bit(set_bit(overlay(uuid_send(gen_random_uuid()) placing
-          substring(int8send((extract(epoch from clock_timestamp()) * 1000)::bigint) from 3) from 1 for 6), 52, 1), 53, 1), 'hex')::uuid $$`);
-    }
-  } finally {
-    await db.end();
-  }
-}
-
-async function api(method, p, { token, body, headers } = {}) {
-  const res = await fetch(`${API}/api/v1${p}`, {
+async function api(method, p, { token, body, headers, base = API } = {}) {
+  const res = await fetch(`${base}/api/v1${p}`, {
     method,
     headers: {
       ...(body ? { 'content-type': 'application/json' } : {}),
@@ -126,7 +61,7 @@ async function api(method, p, { token, body, headers } = {}) {
 }
 
 /** A person's browser: a cookie jar that follows what the web server sets. */
-function browser(initial) {
+function browser(initial, web = WEB) {
   const jar = new Map(Object.entries(initial));
   const cookieHeader = () => [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
   const absorb = (res) => {
@@ -139,7 +74,7 @@ function browser(initial) {
   return {
     jar,
     async get(p) {
-      const res = await fetch(`${WEB}${p}`, {
+      const res = await fetch(`${web}${p}`, {
         redirect: 'manual',
         headers: { cookie: cookieHeader() },
       });
@@ -152,7 +87,7 @@ function browser(initial) {
       };
     },
     async bff(method, p, body, headers = {}) {
-      const res = await fetch(`${WEB}/bff${p}`, {
+      const res = await fetch(`${web}/bff${p}`, {
         method,
         headers: {
           cookie: cookieHeader(),
@@ -176,7 +111,7 @@ const sessionFor = async (creds) => {
 
 async function main() {
   process.stdout.write(`Smoke test against ${dbName}\n`);
-  await recreateDatabase();
+  await recreateDatabase(database);
   const apiEnv = {
     DATABASE_URL: databaseUrl,
     JWT_SECRET: randomBytes(32).toString('hex'),
@@ -192,14 +127,7 @@ async function main() {
   });
   start('api', 'apps/api/dist/main.js', [], apiEnv);
   await waitFor(`${API}/health/ready`, 'API');
-  const nextBin = path.join(root, 'apps/web/node_modules/next/dist/bin/next');
-  start(
-    'web',
-    nextBin,
-    ['start', '--port', String(WEB_PORT), '--hostname', '127.0.0.1'],
-    { API_URL: API, NODE_ENV: 'production', SITE_URL: WEB },
-    path.join(root, 'apps/web'),
-  );
+  startWeb('web', WEB_PORT, { API_URL: API, SITE_URL: WEB });
   await waitFor(`${WEB}/login`, 'web app');
 
   // --- the front door: the shop is public, the rest is not
@@ -359,6 +287,121 @@ async function main() {
   );
   const done = await c.get(`/orders/${o1.json?.id}`);
   check('the customer sees it fulfilled', done.text.includes('fulfilled'));
+
+  await hostedPayments(apiEnv, product.json.id);
+}
+
+/**
+ * The same shop with a payment provider that has its own page: a stand-in for Chapa that speaks its
+ * protocol. A second API and web server run on the same database, because production refuses a stand-in.
+ */
+async function hostedPayments(apiEnv, productId) {
+  const chapa = {
+    secretKey: 'CHASECK_TEST-smoke-only',
+    webhookSecret: randomBytes(16).toString('hex'),
+  };
+  const fake = await startFakeChapa({
+    ...chapa,
+    port: CHAPA_PORT,
+    webhookUrl: `${HOSTED_API}/api/v1/payments/webhooks/chapa`,
+  });
+  start('hosted api', 'apps/api/dist/main.js', [], {
+    ...apiEnv,
+    NODE_ENV: 'development',
+    PORT: String(HOSTED_API_PORT),
+    WEB_URL: HOSTED_WEB,
+    PAYMENT_PROVIDER: 'chapa',
+    CHAPA_SECRET_KEY: chapa.secretKey,
+    CHAPA_WEBHOOK_SECRET: chapa.webhookSecret,
+    CHAPA_API_URL: fake.apiUrl,
+  });
+  startWeb('hosted web', HOSTED_WEB_PORT, { API_URL: HOSTED_API, SITE_URL: HOSTED_WEB });
+  await waitFor(`${HOSTED_API}/health/ready`, 'hosted API');
+  await waitFor(`${HOSTED_WEB}/login`, 'hosted web app');
+
+  const c = browser({ mt_refresh: (await sessionFor(CUSTOMER)).refreshToken }, HOSTED_WEB);
+  const a = browser({ mt_refresh: (await sessionFor(ADMIN)).refreshToken }, HOSTED_WEB);
+  await c.get('/orders');
+  await a.get('/admin/refunds');
+  const order = async () => {
+    await c.bff('PUT', `/cart/items/${productId}`, { quantity: 1 });
+    const placed = await c.bff('POST', '/orders', {});
+    const started = await c.bff('POST', `/orders/${placed.json.id}/payments`, { method: 'card' });
+    return { id: placed.json.id, pageUrl: started.json?.checkoutUrl, started };
+  };
+  /** What the buyer does on the provider's page; answers with where the provider sends them. */
+  const onThePage = async (url, what) => {
+    const res = await fetch(url, {
+      method: 'POST',
+      redirect: 'manual',
+      body: new URLSearchParams({ do: what }),
+    });
+    return res.headers.get('location');
+  };
+  const statusOf = async (id) => (await c.bff('GET', `/orders/${id}`)).json?.status;
+
+  const first = await order();
+  check(
+    'paying leads to the page of the provider',
+    first.started.status === 201 && first.pageUrl?.startsWith(`http://127.0.0.1:${CHAPA_PORT}/`),
+    JSON.stringify(first.started.json),
+  );
+  const page = await (await fetch(first.pageUrl)).text();
+  check('the page shows the price of the shop', page.includes('ETB 120.50'), page);
+  const back = await onThePage(first.pageUrl, 'pay');
+  check(
+    'the buyer returns to the order',
+    back === `${HOSTED_WEB}/orders/${first.id}?pay=return`,
+    back,
+  );
+  check(
+    'the signed webhook was accepted',
+    fake.webhooks.at(-1)?.answer === 200,
+    JSON.stringify(fake.webhooks),
+  );
+  check('and the order is paid', (await statusOf(first.id)) === 'paid');
+  const paidPage = await c.get(new URL(back).pathname + new URL(back).search);
+  check('the order page says so', paidPage.text.includes('Payment received'));
+
+  const forged = await fetch(`${HOSTED_API}/api/v1/payments/webhooks/chapa`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-chapa-signature': '00' },
+    body: JSON.stringify({ tx_ref: first.started.json?.id, status: 'success' }),
+  });
+  check('a forged webhook is refused', forged.status === 400, `${forged.status}`);
+
+  const quiet = await order();
+  await onThePage(quiet.pageUrl, 'pay-silently');
+  check(
+    'without a webhook the order still waits',
+    (await statusOf(quiet.id)) === 'pending_payment',
+  );
+  await c.bff('POST', `/orders/${quiet.id}/payments/check`, {});
+  check('until the returning buyer makes the shop ask', (await statusOf(quiet.id)) === 'paid');
+
+  const late = await order();
+  await c.bff('POST', `/orders/${late.id}/cancel`, {});
+  await onThePage(late.pageUrl, 'pay');
+  check('a payment does not revive a cancelled order', (await statusOf(late.id)) === 'cancelled');
+  const promised = await c.get(`/orders/${late.id}`);
+  check(
+    'the customer reads that the money comes back',
+    promised.text.includes('will be refunded to you'),
+  );
+  const list = await a.get('/admin/refunds');
+  check('the administrator sees the refund', list.text.includes('Approve refund'));
+  const refund = (await a.bff('GET', '/refunds')).json?.items?.find((r) => r.orderId === late.id);
+  const notYet = await c.bff('POST', `/refunds/${refund?.id}/approve`, {});
+  check('a customer cannot approve it', notYet.status === 403, `${notYet.status}`);
+  await a.bff('POST', `/refunds/${refund?.id}/approve`, {});
+  await a.bff('POST', `/refunds/${refund?.id}/approve`, {});
+  check('the provider refunded it once', fake.refunds.size === 1, `${fake.refunds.size}`);
+  // The provider reports that the refund went through; until then it is on its way.
+  const reported = fake.payments.get(late.started.json?.id);
+  await fake.notify(reported);
+  const refunded = await c.get(`/orders/${late.id}`);
+  check('the customer sees it refunded', refunded.text.includes('Refunded'));
+  fake.close();
 }
 
 try {
@@ -367,7 +410,7 @@ try {
   failures += 1;
   process.stdout.write(`\nSmoke test crashed: ${e.stack ?? e}\n`);
 } finally {
-  for (const c of children) c.kill();
+  stopAll();
   process.stdout.write(`\n${results.filter((r) => r.ok).length}/${results.length} checks passed\n`);
   process.exit(failures ? 1 : 0);
 }
