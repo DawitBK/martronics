@@ -7,6 +7,7 @@ import type { Env } from './config.js';
 import { ChapaProvider, isChapaTestKey } from './orders/chapa.js';
 import { TestPaymentProvider, type PaymentProvider } from './orders/payment-provider.js';
 import { NoMailer, type Mailer } from './outbox/mailer.js';
+import { SmtpMailer } from './outbox/smtp-mailer.js';
 
 export interface AppOptions {
   logger?: Logger;
@@ -32,9 +33,7 @@ export const paymentsAreSimulated = (env: Env): boolean =>
   env.PAYMENT_PROVIDER === 'test' || isChapaTestKey(env.CHAPA_SECRET_KEY ?? '');
 
 function mailerFrom(env: Env): Mailer {
-  // Better no start than a shop that looks as if it sends e-mail and does not.
-  if (env.SMTP_URL) throw new Error('SMTP_URL is set, but this version has no mail client yet');
-  return new NoMailer();
+  return env.SMTP_URL ? new SmtpMailer(env.SMTP_URL, env.MAIL_FROM!) : new NoMailer();
 }
 
 /** Build the application. Shared by `main.ts` and the integration tests. */
