@@ -39,10 +39,23 @@ import {
   createPaymentSchema,
   idempotencyHeaderSchema,
   listOrdersQuerySchema,
+  listRefundsQuerySchema,
   orderPageSchema,
   orderSchema,
   paymentSchema,
+  refundPageSchema,
+  refundSchema,
+  resolveRefundSchema,
+  webhookParamsSchema,
+  webhookResultSchema,
 } from './orders/orders.contract.js';
+
+import {
+  listOutboxQuerySchema,
+  outboxEventPageSchema,
+  outboxEventSchema,
+  outboxParamsSchema,
+} from './outbox/outbox.contract.js';
 
 type Access = 'public' | 'user' | 'staff' | 'admin';
 
@@ -414,6 +427,79 @@ export function openApiDocument(): Record<string, unknown> {
       ...tag('orders'),
       request: { params: idParamsSchema },
       responses: { 200: { description: 'Payments', schema: z.array(paymentSchema) } },
+    }),
+    def('user', {
+      method: 'post',
+      path: `${A}/orders/{id}/payments/check`,
+      operationId: 'checkOrderPayments',
+      summary: 'Ask the payment provider about the open payments of an order',
+      ...tag('orders'),
+      request: { params: idParamsSchema },
+      responses: { 200: { description: 'Payments', schema: z.array(paymentSchema) } },
+    }),
+    def('public', {
+      method: 'post',
+      path: `${A}/payments/webhooks/{provider}`,
+      operationId: 'receivePaymentWebhook',
+      summary: 'For the payment provider; the signature of the raw body is checked',
+      ...tag('orders'),
+      request: { params: webhookParamsSchema },
+      responses: { 200: { description: 'Received', schema: webhookResultSchema } },
+    }),
+    def('admin', {
+      method: 'get',
+      path: `${A}/refunds`,
+      operationId: 'listRefunds',
+      summary: 'List refunds',
+      ...tag('refunds'),
+      request: { query: listRefundsQuerySchema },
+      responses: { 200: { description: 'A page', schema: refundPageSchema } },
+    }),
+    def('admin', {
+      method: 'post',
+      path: `${A}/refunds/{id}/approve`,
+      operationId: 'approveRefund',
+      summary: 'Approve a refund and give it to the payment provider',
+      ...tag('refunds'),
+      request: { params: idParamsSchema },
+      responses: { 200: { description: 'The refund', schema: refundSchema } },
+    }),
+    def('admin', {
+      method: 'post',
+      path: `${A}/refunds/{id}/resolve`,
+      operationId: 'resolveRefund',
+      summary: 'Record by hand whether a refund was made',
+      ...tag('refunds'),
+      request: { params: idParamsSchema, body: resolveRefundSchema },
+      responses: { 200: { description: 'The refund', schema: refundSchema } },
+    }),
+
+    def('admin', {
+      method: 'get',
+      path: `${A}/outbox-events`,
+      operationId: 'listOutboxEvents',
+      summary: 'Order events and whether their e-mail reached the customer',
+      ...tag('operations'),
+      request: { query: listOutboxQuerySchema },
+      responses: { 200: { description: 'A page', schema: outboxEventPageSchema } },
+    }),
+    def('admin', {
+      method: 'post',
+      path: `${A}/outbox-events/{id}/retry`,
+      operationId: 'retryOutboxEvent',
+      summary: 'Send a failed or uncertain event again',
+      ...tag('operations'),
+      request: { params: outboxParamsSchema },
+      responses: { 200: { description: 'The event', schema: outboxEventSchema } },
+    }),
+    def('admin', {
+      method: 'post',
+      path: `${A}/outbox-events/{id}/dismiss`,
+      operationId: 'dismissOutboxEvent',
+      summary: 'Close a failed or uncertain event without sending it',
+      ...tag('operations'),
+      request: { params: outboxParamsSchema },
+      responses: { 200: { description: 'The event', schema: outboxEventSchema } },
     }),
   ].forEach((r) => registry.add(r));
 

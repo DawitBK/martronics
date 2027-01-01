@@ -18,6 +18,8 @@ pnpm typecheck
 pnpm build
 pnpm test
 pnpm test:integration
+DATABASE_URL=postgres://martronics:martronics@localhost:5432/martronics_smoke pnpm smoke
+DATABASE_URL=postgres://martronics:martronics@localhost:5432/martronics_e2e pnpm test:e2e
 ```
 
 CI runs exactly these, in this order.

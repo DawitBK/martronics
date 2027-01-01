@@ -15,11 +15,9 @@ import type { Response } from 'express';
 import { CurrentUser, Roles, STAFF, type Principal } from '../common/auth.js';
 import {
   checkoutSchema,
-  createPaymentSchema,
   idempotencyHeaderSchema,
   idParamsSchema,
   listOrdersQuerySchema,
-  type CreatePayment,
   type ListOrdersQuery,
 } from './orders.contract.js';
 import { OrdersService } from './orders.service.js';
@@ -69,19 +67,5 @@ export class OrdersController {
   @HttpCode(200)
   fulfill(@CurrentUser() user: Principal, @Param(idParams) p: { id: string }) {
     return this.orders.fulfill(user, p.id);
-  }
-
-  @Post(':id/payments')
-  pay(
-    @CurrentUser() user: Principal,
-    @Param(idParams) p: { id: string },
-    @Body(new ZodValidationPipe(createPaymentSchema)) body: CreatePayment,
-  ) {
-    return this.orders.pay(user, p.id, body);
-  }
-
-  @Get(':id/payments')
-  listPayments(@CurrentUser() user: Principal, @Param(idParams) p: { id: string }) {
-    return this.orders.listPayments(user, p.id);
   }
 }

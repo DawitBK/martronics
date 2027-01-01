@@ -62,6 +62,7 @@ describe('OpenAPI document', () => {
       'listProducts',
       'getProduct',
       'listProductImages',
+      'receivePaymentWebhook',
     ]);
     for (const op of operations) {
       expect(op.security !== undefined, op.operationId).toBe(!open.has(op.operationId));

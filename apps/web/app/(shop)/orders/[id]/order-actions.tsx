@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { ActionButton, useMutation } from '@/components/form';
 import { Notice } from '@/components/ui';
-import type { OrderStatus } from '@/lib/types';
+import type { OrderStatus, Payment } from '@/lib/types';
 
 const METHODS = [
   ['card', 'Card'],
@@ -34,7 +34,10 @@ export function OrderActions({ orderId, status }: { orderId: string; status: Ord
       <button
         className="btn btn-primary"
         disabled={pay.busy}
-        onClick={() => pay.run('POST', `/orders/${orderId}/payments`, { method })}
+        onClick={async () => {
+          const result = await pay.run<Payment>('POST', `/orders/${orderId}/payments`, { method });
+          if (result.data?.checkoutUrl) window.location.assign(result.data.checkoutUrl);
+        }}
       >
         {pay.busy ? 'Paying…' : 'Pay now'}
       </button>

@@ -243,7 +243,13 @@ describe('the platform administrator', () => {
     const others = await ctx.http().get('/api/v1/users?limit=100').set(admin.auth);
     expect(others.status).toBe(200);
     expect(others.body.items.some((u: { id: string }) => u.id === hidden.id)).toBe(false);
-    expect(others.body.page.total).toBe(others.body.items.length); // the count does not give the hidden account away either
+    const byEmail = `/api/v1/users?q=${encodeURIComponent(hidden.email)}`;
+    expect((await ctx.http().get(byEmail).set(admin.auth)).body.page.total).toBe(0);
+    // The count does not give the hidden account away either (the other suites leave more than one page of users).
+    const visible = await ctx.pool.query(
+      'select count(*)::int as n from users where deleted_at is null and not platform_admin',
+    );
+    expect(others.body.page.total).toBe(visible.rows[0].n);
 
     const change = await ctx
       .http()
@@ -262,7 +268,7 @@ describe('the platform administrator', () => {
       (await ctx.pool.query('select role from users where id = $1', [hidden.id])).rows[0].role,
     ).toBe('admin');
 
-    const own = await ctx.http().get('/api/v1/users?limit=100').set(hidden.auth);
+    const own = await ctx.http().get(byEmail).set(hidden.auth);
     expect(own.body.items.some((u: { id: string }) => u.id === hidden.id)).toBe(true);
   });
 });

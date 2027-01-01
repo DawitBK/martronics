@@ -4,7 +4,7 @@ import {
   Logger,
   Module,
   type DynamicModule,
-  type OnModuleDestroy,
+  type OnApplicationShutdown,
 } from '@nestjs/common';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
@@ -32,10 +32,11 @@ export function createPool(databaseUrl: string): pg.Pool {
   return pool;
 }
 
-class PoolLifecycle implements OnModuleDestroy {
+/** Closes the pool in the last shutdown phase, after the background workers have stopped (`onModuleDestroy`). */
+class PoolLifecycle implements OnApplicationShutdown {
   constructor(@Inject(POOL) private readonly pool: pg.Pool) {}
 
-  async onModuleDestroy(): Promise<void> {
+  async onApplicationShutdown(): Promise<void> {
     await this.pool.end();
   }
 }

@@ -4,12 +4,36 @@ import { applyKit } from '@martronics/kit';
 import type { Logger } from 'pino';
 import { AppModule } from './app.module.js';
 import type { Env } from './config.js';
-import type { PaymentProvider } from './orders/payment-provider.js';
+import { ChapaProvider, isChapaTestKey } from './orders/chapa.js';
+import { TestPaymentProvider, type PaymentProvider } from './orders/payment-provider.js';
+import { NoMailer, type Mailer } from './outbox/mailer.js';
+import { SmtpMailer } from './outbox/smtp-mailer.js';
 
 export interface AppOptions {
   logger?: Logger;
   /** Replace the default (approve-everything) payment provider. */
   paymentProvider?: PaymentProvider;
+  /** Replace the mailer that the environment asks for. */
+  mailer?: Mailer;
+}
+
+function paymentProviderFrom(env: Env): PaymentProvider {
+  if (env.PAYMENT_PROVIDER === 'chapa') {
+    return new ChapaProvider({
+      secretKey: env.CHAPA_SECRET_KEY!,
+      webhookSecret: env.CHAPA_WEBHOOK_SECRET!,
+      apiUrl: env.CHAPA_API_URL,
+    });
+  }
+  return new TestPaymentProvider();
+}
+
+/** True when orders become paid without anyone paying: worth a line in the log of a production server. */
+export const paymentsAreSimulated = (env: Env): boolean =>
+  env.PAYMENT_PROVIDER === 'test' || isChapaTestKey(env.CHAPA_SECRET_KEY ?? '');
+
+function mailerFrom(env: Env): Mailer {
+  return env.SMTP_URL ? new SmtpMailer(env.SMTP_URL, env.MAIL_FROM!) : new NoMailer();
 }
 
 /** Build the application. Shared by `main.ts` and the integration tests. */
@@ -31,9 +55,25 @@ export async function createApp(env: Env, options: AppOptions = {}): Promise<INe
               }
             : undefined,
       },
-      options.paymentProvider,
+      {
+        options: {
+          pollMs: env.OUTBOX_POLL_MS,
+          maxAgeHours: env.OUTBOX_MAX_AGE_HOURS,
+          webUrl: env.WEB_URL,
+        },
+        mailer: options.mailer ?? mailerFrom(env),
+      },
+      {
+        options: {
+          webUrl: env.WEB_URL,
+          checkMs: env.PAYMENT_CHECK_MS,
+          allowHttpCheckout: env.NODE_ENV !== 'production',
+        },
+        provider: options.paymentProvider ?? paymentProviderFrom(env),
+      },
     ),
-    { logger: env.NODE_ENV === 'test' ? false : ['error', 'warn'] },
+    // The signature of a payment webhook covers the exact bytes that arrived.
+    { rawBody: true, logger: env.NODE_ENV === 'test' ? false : ['error', 'warn'] },
   );
   applyKit(app, options.logger);
   await app.init();

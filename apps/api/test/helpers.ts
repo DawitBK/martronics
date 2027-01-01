@@ -6,6 +6,7 @@ import request from 'supertest';
 import { envSchema } from '../src/config.js';
 import { createApp } from '../src/create-app.js';
 import type { PaymentProvider } from '../src/orders/payment-provider.js';
+import type { Mailer } from '../src/outbox/mailer.js';
 
 export const PASSWORD = 'correct horse battery staple';
 
@@ -24,14 +25,22 @@ export interface Session {
   auth: { Authorization: string };
 }
 
-export async function startContext(paymentProvider?: PaymentProvider): Promise<TestContext> {
+export async function startContext(
+  paymentProvider?: PaymentProvider,
+  options: { mailer?: Mailer; env?: Record<string, string> } = {},
+): Promise<TestContext> {
   const databaseUrl = process.env['DATABASE_URL']!;
   const env = parseEnv(envSchema, {
     ...process.env,
     NODE_ENV: 'test',
     JWT_SECRET: 'test-secret-test-secret-test-secret-123456',
+    // Background loops stay off: a test runs the work it wants to look at.
+    OUTBOX_POLL_MS: '0',
+    PAYMENT_CHECK_MS: '0',
+    WEB_URL: 'https://shop.example.test',
+    ...options.env,
   });
-  const app = await createApp(env, { paymentProvider });
+  const app = await createApp(env, { paymentProvider, mailer: options.mailer });
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 2 });
   return {
     app,
@@ -124,4 +133,24 @@ export async function makeProduct(
     stock: number;
     priceMinor: number;
   };
+}
+
+/** A customer with one placed order of one product. */
+export async function placeOrder(
+  ctx: TestContext,
+  staff: Session,
+  fixture: Fixture,
+  overrides: Record<string, unknown> = {},
+) {
+  const user = await signUp(ctx);
+  const product = await makeProduct(ctx, staff, fixture, {
+    stock: 5,
+    priceMinor: 7_500,
+    ...overrides,
+  });
+  await ctx.http().put(`/api/v1/cart/items/${product.id}`).set(user.auth).send({ quantity: 1 });
+  const res = await ctx.http().post('/api/v1/orders').set(user.auth).send({});
+  if (res.status !== 201)
+    throw new Error(`order failed: ${res.status} ${JSON.stringify(res.body)}`);
+  return { user, product, order: res.body as { id: string; number: string; totalMinor: number } };
 }

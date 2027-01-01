@@ -11,7 +11,13 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     ['/admin/products', 'Products'],
     ['/admin/categories', 'Categories'],
     ['/admin/orders', 'Orders'],
-    ...(user.role === 'admin' ? [['/admin/users', 'Users']] : []),
+    ...(user.role === 'admin'
+      ? [
+          ['/admin/refunds', 'Refunds'],
+          ['/admin/messages', 'E-mails'],
+          ['/admin/users', 'Users'],
+        ]
+      : []),
   ] as const;
   return (
     <div>

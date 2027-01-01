@@ -87,5 +87,41 @@ export interface Payment {
   currency: string;
   method: string;
   status: 'pending' | 'succeeded' | 'failed';
+  failure:
+    'declined' | 'provider-error' | 'abandoned' | 'amount-mismatch' | 'order-not-payable' | null;
+  /** While the payment is pending: the payment provider's page, where the buyer pays. */
+  checkoutUrl: string | null;
+  refund: { status: RefundStatus; amountMinor: number; currency: string } | null;
   createdAt: string;
+}
+
+export type RefundStatus = 'requested' | 'processing' | 'succeeded' | 'failed';
+/** Money that goes back to a customer (administrators only). */
+export interface Refund {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  paymentId: string;
+  amountMinor: number;
+  currency: string;
+  reason: 'order-cancelled' | 'paid-twice' | 'amount-mismatch';
+  status: RefundStatus;
+  failure: string | null;
+  approvedAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+}
+
+/** An order event and whether its e-mail reached the customer (administrators only). */
+export interface OutboxEvent {
+  id: number;
+  topic: string;
+  orderId: string | null;
+  orderNumber: string | null;
+  status: 'pending' | 'sending' | 'sent' | 'skipped' | 'uncertain' | 'failed' | 'dismissed';
+  attempts: number;
+  lastError: string | null;
+  nextAttemptAt: string;
+  createdAt: string;
+  processedAt: string | null;
 }
