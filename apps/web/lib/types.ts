@@ -68,6 +68,12 @@ export interface OrderItem {
   quantity: number;
   lineTotalMinor: number;
 }
+export interface Delivery {
+  name: string;
+  phone: string;
+  address: string;
+  city: string;
+}
 export interface Order {
   id: string;
   number: string;
@@ -76,6 +82,7 @@ export interface Order {
   totalMinor: number;
   currency: string;
   items: OrderItem[];
+  delivery: Delivery | null;
   version: number;
   createdAt: string;
   updatedAt: string;

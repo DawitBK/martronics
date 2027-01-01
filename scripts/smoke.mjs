@@ -36,6 +36,12 @@ const WEB = `http://127.0.0.1:${WEB_PORT}`;
 const HOSTED_API = `http://127.0.0.1:${HOSTED_API_PORT}`;
 const HOSTED_WEB = `http://127.0.0.1:${HOSTED_WEB_PORT}`;
 const ADMIN = { email: 'admin@smoke.test', password: 'a long smoke passphrase' };
+const DELIVERY = {
+  name: 'Cora Customer',
+  phone: '0911 000 000',
+  address: 'Bole, near the library',
+  city: 'Addis Ababa',
+};
 const CUSTOMER = { email: 'customer@smoke.test', password: 'another long smoke passphrase' };
 
 let failures = 0;
@@ -238,8 +244,8 @@ async function main() {
     checkoutPage.status === 200 && checkoutPage.text.includes('241.00'),
   );
   const key = 'smoke-order-1';
-  const o1 = await c.bff('POST', '/orders', {}, { 'idempotency-key': key });
-  const o2 = await c.bff('POST', '/orders', {}, { 'idempotency-key': key });
+  const o1 = await c.bff('POST', '/orders', { delivery: DELIVERY }, { 'idempotency-key': key });
+  const o2 = await c.bff('POST', '/orders', { delivery: DELIVERY }, { 'idempotency-key': key });
   check(
     'checkout places an order from the cart',
     o1.status === 201 && o1.json?.totalMinor === 241_00,
@@ -279,7 +285,12 @@ async function main() {
   const cRole = await c.bff('PATCH', `/users/${customerSession.user.id}/role`, { role: 'admin' });
   check('a customer cannot promote themselves', cRole.status === 403, `${cRole.status}`);
   const cOver = await c.bff('PUT', `/cart/items/${product.json?.id}`, { quantity: 9 });
-  const cOverOrder = await c.bff('POST', '/orders', {}, { 'idempotency-key': 'smoke-order-2' });
+  const cOverOrder = await c.bff(
+    'POST',
+    '/orders',
+    { delivery: DELIVERY },
+    { 'idempotency-key': 'smoke-order-2' },
+  );
   check(
     'a cart larger than the stock cannot be bought',
     cOver.status !== 200 || cOverOrder.status === 409 || cOverOrder.status === 422,
@@ -332,7 +343,7 @@ async function until(done, ms = 10_000) {
 async function killedWhileSending({ mail, firstApi, apiEnv, a, c, productId }) {
   mail.silent = true;
   await c.bff('PUT', `/cart/items/${productId}`, { quantity: 1 });
-  const order = (await c.bff('POST', '/orders', {})).json;
+  const order = (await c.bff('POST', '/orders', { delivery: DELIVERY })).json;
   const copies = () => mail.mails.filter((m) => m.subject === `Order ${order.number} received`);
   await until(() => copies().length > 0);
   firstApi.kill('SIGKILL');
@@ -404,7 +415,7 @@ async function hostedPayments(apiEnv, productId, mail) {
   await a.get('/admin/refunds');
   const order = async () => {
     await c.bff('PUT', `/cart/items/${productId}`, { quantity: 1 });
-    const placed = await c.bff('POST', '/orders', {});
+    const placed = await c.bff('POST', '/orders', { delivery: DELIVERY });
     const started = await c.bff('POST', `/orders/${placed.json.id}/payments`, { method: 'card' });
     return { id: placed.json.id, pageUrl: started.json?.checkoutUrl, started };
   };

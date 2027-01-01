@@ -1,11 +1,11 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useRef, useState } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Notice } from '@/components/ui';
 import { CART_CHANGED } from '@/lib/cart-client';
 import { call, newIdempotencyKey } from '@/lib/client-api';
-import type { Order, Payment } from '@/lib/types';
+import type { Delivery, Order, Payment } from '@/lib/types';
 
 const METHODS = [
   ['card', 'Card'],
@@ -13,18 +13,42 @@ const METHODS = [
   ['bank_transfer', 'Bank transfer'],
 ] as const;
 
-export function Checkout({ totalLabel, blocked }: { totalLabel: string; blocked: boolean }) {
+const FIELDS = [
+  ['name', 'Full name', 'name', 'text', 120],
+  ['phone', 'Phone', 'tel', 'tel', 24],
+  ['address', 'Address', 'street-address', 'text', 300],
+  ['city', 'City', 'address-level2', 'text', 80],
+] as const;
+
+export function Checkout({
+  totalLabel,
+  blocked,
+  initial,
+}: {
+  totalLabel: string;
+  blocked: boolean;
+  initial: Delivery | null;
+}) {
   const router = useRouter();
   const [method, setMethod] = useState<(typeof METHODS)[number][0]>('card');
+  const [delivery, setDelivery] = useState<Delivery>(
+    initial ?? { name: '', phone: '', address: '', city: '' },
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // One key per checkout attempt: a double click or a retry after a dropped connection places one order.
   const key = useRef(newIdempotencyKey());
 
-  async function pay() {
+  async function pay(event: FormEvent) {
+    event.preventDefault();
     setBusy(true);
     setError(null);
-    const order = await call<Order>('POST', '/orders', {}, { 'idempotency-key': key.current });
+    const order = await call<Order>(
+      'POST',
+      '/orders',
+      { delivery },
+      { 'idempotency-key': key.current },
+    );
     if (!order.ok || !order.data) {
       setBusy(false);
       return setError(order.message ?? 'The order could not be placed.');
@@ -42,7 +66,26 @@ export function Checkout({ totalLabel, blocked }: { totalLabel: string; blocked:
   }
 
   return (
-    <section aria-label="Payment" className="card h-fit space-y-4 p-4">
+    <form aria-label="Delivery and payment" className="card h-fit space-y-4 p-4" onSubmit={pay}>
+      <fieldset className="space-y-2">
+        <legend className="mb-2 text-sm font-semibold">Deliver to</legend>
+        {FIELDS.map(([field, text, autoComplete, type, maxLength]) => (
+          <label key={field} className="block text-sm">
+            <span className="mb-1 block text-xs text-muted">{text}</span>
+            <input
+              className="input w-full"
+              type={type}
+              name={field}
+              autoComplete={autoComplete}
+              required
+              minLength={field === 'phone' ? 7 : 2}
+              maxLength={maxLength}
+              value={delivery[field]}
+              onChange={(e) => setDelivery({ ...delivery, [field]: e.target.value })}
+            />
+          </label>
+        ))}
+      </fieldset>
       <fieldset>
         <legend className="mb-2 text-sm font-semibold">Pay with</legend>
         <div className="space-y-2">
@@ -71,12 +114,12 @@ export function Checkout({ totalLabel, blocked }: { totalLabel: string; blocked:
       {error ? <Notice tone="bad">{error}</Notice> : null}
       <button
         className="btn btn-primary h-11 w-full text-base"
+        type="submit"
         disabled={busy || blocked}
-        onClick={pay}
       >
         {busy ? 'Placing your order…' : `Pay ${totalLabel}`}
       </button>
       <p className="text-xs text-muted">The total is fixed by the shop at the moment you pay.</p>
-    </section>
+    </form>
   );
 }

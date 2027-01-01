@@ -57,6 +57,10 @@ async function goToPaymentPage(page) {
   await page.getByRole('button', { name: 'Add to cart' }).click();
   await page.getByRole('link', { name: 'View cart' }).click();
   await page.getByRole('link', { name: 'Checkout' }).click();
+  await page.getByLabel('Full name').fill('Test Buyer');
+  await page.getByLabel('Phone').fill('0911 000 000');
+  await page.getByLabel('Address').fill('Bole, near the library');
+  await page.getByLabel('City').fill('Addis Ababa');
   await page.getByRole('button', { name: /^Pay / }).click();
   await expect(page.getByRole('heading', { name: 'Test payment page' })).toBeVisible();
   await expect(page.getByText('ETB 120.50')).toBeVisible();

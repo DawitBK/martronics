@@ -92,6 +92,19 @@ export default async function OrderPage({
         </tr>
       </Table>
 
+      {order.delivery ? (
+        <section className="mt-6" aria-label="Delivery">
+          <h2 className="mb-2 text-sm font-semibold">Deliver to</h2>
+          <address className="card p-4 text-sm not-italic">
+            <div className="font-medium">{order.delivery.name}</div>
+            <div>{order.delivery.phone}</div>
+            <div>
+              {order.delivery.address}, {order.delivery.city}
+            </div>
+          </address>
+        </section>
+      ) : null}
+
       {payments.length > 0 ? (
         <section className="mt-6">
           <h2 className="mb-2 text-sm font-semibold">Payments</h2>

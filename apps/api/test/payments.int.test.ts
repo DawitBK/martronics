@@ -5,6 +5,7 @@ import type {
   DirectPaymentProvider,
 } from '../src/orders/payment-provider.js';
 import {
+  DELIVERY,
   makeCategory,
   makeProduct,
   signUp,
@@ -44,7 +45,9 @@ async function placeOrder() {
   const user = await signUp(ctx);
   const p = await makeProduct(ctx, manager, fixture, { stock: 5, priceMinor: 7_500 });
   await ctx.http().put(`/api/v1/cart/items/${p.id}`).set(user.auth).send({ quantity: 1 });
-  const order = (await ctx.http().post('/api/v1/orders').set(user.auth).send({})).body;
+  const order = (
+    await ctx.http().post('/api/v1/orders').set(user.auth).send({ delivery: DELIVERY })
+  ).body;
   return { user, order };
 }
 const pay = (user: Session, orderId: string) =>

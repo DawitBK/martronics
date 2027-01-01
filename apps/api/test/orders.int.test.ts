@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  DELIVERY,
   makeCategory,
   makeProduct,
   signUp,
@@ -28,7 +29,7 @@ const addToCart = (user: Session, productId: string, quantity: number) =>
 const checkout = (user: Session, key?: string) => {
   const req = ctx.http().post('/api/v1/orders').set(user.auth);
   if (key) req.set('Idempotency-Key', key);
-  return req.send({});
+  return req.send({ delivery: DELIVERY });
 };
 const stockOf = async (productId: string) =>
   Number(
@@ -83,6 +84,48 @@ describe('cart', () => {
 });
 
 describe('checkout', () => {
+  it('asks where the order goes, keeps it on the order and out of the audit trail', async () => {
+    const user = await signUp(ctx);
+    const p = await makeProduct(ctx, manager, fixture, { priceMinor: 500, stock: 3 });
+    await addToCart(user, p.id, 1);
+    const send = (body: object) => ctx.http().post('/api/v1/orders').set(user.auth).send(body);
+    for (const bad of [
+      {},
+      { delivery: { ...DELIVERY, phone: 'call me' } },
+      { delivery: { ...DELIVERY, phone: '123' } },
+      { delivery: { ...DELIVERY, address: ' ' } },
+    ]) {
+      expect((await send(bad)).status).toBe(400);
+    }
+    expect(await stockOf(p.id)).toBe(3);
+
+    const placed = await send({ delivery: DELIVERY });
+    expect(placed.status).toBe(201);
+    expect(placed.body.delivery).toEqual(DELIVERY);
+    const seen = await ctx.http().get(`/api/v1/orders/${placed.body.id}`).set(manager.auth);
+    expect(seen.body.delivery).toEqual(DELIVERY);
+    const { rows } = await ctx.pool.query(
+      'select row_to_json(a)::text as entry from audit_log a where entity_id = $1',
+      [placed.body.id],
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row.entry).not.toContain(DELIVERY.phone);
+  });
+
+  it('still shows an order placed before checkout asked for an address', async () => {
+    const user = await signUp(ctx);
+    const p = await makeProduct(ctx, manager, fixture, { priceMinor: 500, stock: 3 });
+    await addToCart(user, p.id, 1);
+    const id = (await checkout(user)).body.id;
+    await ctx.pool.query(
+      'update orders set delivery_name = null, delivery_phone = null, delivery_address = null, delivery_city = null where id = $1',
+      [id],
+    );
+    const old = await ctx.http().get(`/api/v1/orders/${id}`).set(user.auth);
+    expect(old.status).toBe(200);
+    expect(old.body.delivery).toBeNull();
+  });
+
   it('builds the order from the cart, snapshots prices, takes stock and empties the cart', async () => {
     const user = await signUp(ctx);
     const p = await makeProduct(ctx, manager, fixture, { priceMinor: 12_050, stock: 5 });
@@ -214,6 +257,15 @@ describe('who can see an order', () => {
     expect((await ctx.http().get(`/api/v1/orders/${order.id}`)).status).toBe(401);
     expect((await ctx.http().get(`/api/v1/orders/${order.id}`).set(alice.auth)).status).toBe(200);
     expect((await ctx.http().get(`/api/v1/orders/${order.id}`).set(manager.auth)).status).toBe(200);
+
+    // Staff see every order, and only their own when they ask for theirs.
+    const everyone = await ctx.http().get('/api/v1/orders').set(manager.auth);
+    expect(everyone.body.items.map((o: { id: string }) => o.id)).toContain(order.id);
+    const managersOwn = await ctx.http().get('/api/v1/orders?mine=true').set(manager.auth);
+    expect(managersOwn.status).toBe(200);
+    expect(managersOwn.body.items).toEqual([]);
+    const alicesOwn = await ctx.http().get('/api/v1/orders?mine=true').set(alice.auth);
+    expect(alicesOwn.body.items.map((o: { id: string }) => o.id)).toEqual([order.id]);
 
     const bobsList = await ctx.http().get('/api/v1/orders').set(bob.auth);
     expect(bobsList.body.page.total).toBe(0);

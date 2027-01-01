@@ -13,6 +13,7 @@ import { PaymentsReconciler } from '../src/orders/payments.reconciler.js';
 import type { Mailer, MailMessage } from '../src/outbox/mailer.js';
 import { OutboxDispatcher } from '../src/outbox/outbox.dispatcher.js';
 import {
+  DELIVERY,
   makeCategory,
   makeProduct,
   placeOrder as place,
@@ -473,13 +474,15 @@ describe('money that has to go back', () => {
     const [buyer, late] = [await signUp(ctx), await signUp(ctx)];
     const order = async (user: Session) => {
       await ctx.http().put(`/api/v1/cart/items/${product.id}`).set(user.auth).send({ quantity: 1 });
-      return ctx.http().post('/api/v1/orders').set(user.auth).send({});
+      return ctx.http().post('/api/v1/orders').set(user.auth).send({ delivery: DELIVERY });
     };
     // Both have it in the cart; the first to order holds it until paid or cancelled.
     await ctx.http().put(`/api/v1/cart/items/${product.id}`).set(late.auth).send({ quantity: 1 });
     const mine = await order(buyer);
     const { body } = await pay(buyer, mine.body.id);
-    expect((await ctx.http().post('/api/v1/orders').set(late.auth).send({})).status).toBe(409);
+    expect(
+      (await ctx.http().post('/api/v1/orders').set(late.auth).send({ delivery: DELIVERY })).status,
+    ).toBe(409);
     gateway.buyerPays(body.id);
     await webhook(body.id);
     expect(await statusOf(buyer, mine.body.id)).toBe('paid');
@@ -487,12 +490,18 @@ describe('money that has to go back', () => {
     // The other way round: cancelled, sold to someone else, then the old payment arrives.
     const again = await makeProduct(ctx, manager, fixture, { stock: 1, priceMinor: 7_500 });
     await ctx.http().put(`/api/v1/cart/items/${again.id}`).set(buyer.auth).send({ quantity: 1 });
-    const gone = await ctx.http().post('/api/v1/orders').set(buyer.auth).send({});
+    const gone = await ctx
+      .http()
+      .post('/api/v1/orders')
+      .set(buyer.auth)
+      .send({ delivery: DELIVERY });
     const slow = await pay(buyer, gone.body.id);
     await cancel(buyer, gone.body.id);
     await ctx.http().delete('/api/v1/cart').set(late.auth);
     await ctx.http().put(`/api/v1/cart/items/${again.id}`).set(late.auth).send({ quantity: 1 });
-    expect((await ctx.http().post('/api/v1/orders').set(late.auth).send({})).status).toBe(201);
+    expect(
+      (await ctx.http().post('/api/v1/orders').set(late.auth).send({ delivery: DELIVERY })).status,
+    ).toBe(201);
     gateway.buyerPays(slow.body.id);
     await webhook(slow.body.id);
     expect(await statusOf(buyer, gone.body.id)).toBe('cancelled');
