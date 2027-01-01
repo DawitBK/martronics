@@ -13,7 +13,10 @@ export default async function OrdersPage({
   searchParams: Promise<{ offset?: string }>;
 }) {
   const sp = await searchParams;
-  const data = await api<Page<Order>>(`/orders${qs({ offset: num(sp.offset), limit: 20 })}`);
+  // "Your orders" is what this person bought. Staff see everyone's under Admin.
+  const data = await api<Page<Order>>(
+    `/orders${qs({ mine: 'true', offset: num(sp.offset), limit: 20 })}`,
+  );
   return (
     <>
       <PageHeader title="Your orders" />

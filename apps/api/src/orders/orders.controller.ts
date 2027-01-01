@@ -18,6 +18,7 @@ import {
   idempotencyHeaderSchema,
   idParamsSchema,
   listOrdersQuerySchema,
+  type CheckoutInput,
   type ListOrdersQuery,
 } from './orders.contract.js';
 import { OrdersService } from './orders.service.js';
@@ -33,11 +34,11 @@ export class OrdersController {
   async checkout(
     @CurrentUser() user: Principal,
     @Req() req: { headers: unknown },
-    @Body(new ZodValidationPipe(checkoutSchema)) _body: unknown,
+    @Body(new ZodValidationPipe(checkoutSchema)) body: CheckoutInput,
     @Res({ passthrough: true }) res: Response,
   ) {
     const headers = idempotencyHeaderSchema.parse(req.headers);
-    const result = await this.orders.checkout(user, headers['idempotency-key']);
+    const result = await this.orders.checkout(user, body, headers['idempotency-key']);
     res.status(result.status);
     if (result.replayed) res.setHeader('Idempotent-Replay', 'true');
     return result.body;

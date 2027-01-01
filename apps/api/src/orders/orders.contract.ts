@@ -29,6 +29,26 @@ export const orderItemSchema = z.object({
   lineTotalMinor: z.number().int().min(0),
 });
 
+const deliveryText = (max: number) => z.string().trim().min(2).max(max);
+
+/** Who receives the order and where. */
+export const deliverySchema = z
+  .object({
+    name: deliveryText(120),
+    phone: z
+      .string()
+      .trim()
+      .regex(/^\+?[0-9][0-9 ()-]{6,22}$/, 'Enter a phone number, for example 0911 234 567')
+      .refine((v) => {
+        const digits = v.replace(/\D/g, '').length;
+        return digits >= 7 && digits <= 15;
+      }, 'A phone number has 7 to 15 digits'),
+    address: deliveryText(300),
+    city: deliveryText(80),
+  })
+  .strict();
+export type Delivery = z.output<typeof deliverySchema>;
+
 export const orderSchema = z.object({
   id: z.uuid(),
   number: z.string(),
@@ -37,19 +57,28 @@ export const orderSchema = z.object({
   totalMinor: z.number().int().min(0),
   currency: z.string(),
   items: z.array(orderItemSchema),
+  delivery: z
+    .object({ name: z.string(), phone: z.string(), address: z.string(), city: z.string() })
+    .nullable()
+    .describe('null on orders placed before checkout asked for it'),
   version: z.number().int().min(1),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
 export type OrderDto = z.output<typeof orderSchema>;
 
-/** Checkout takes no body: the order is built from the signed-in user's cart, never from client prices. */
-export const checkoutSchema = z.object({}).strict();
+/** Checkout takes only where to deliver: the order is built from the signed-in user's cart, never from client prices. */
+export const checkoutSchema = z.object({ delivery: deliverySchema }).strict();
+export type CheckoutInput = z.output<typeof checkoutSchema>;
 
 export const ORDER_SORT_FIELDS = ['createdAt', 'totalMinor'] as const;
 export const listOrdersQuerySchema = paginationQuerySchema.extend({
   status: z.enum(ORDER_STATUSES).optional(),
   userId: z.uuid().optional().describe('Staff only; customers always see just their own orders'),
+  mine: z
+    .enum(['true', 'false'])
+    .optional()
+    .describe('"true": only the orders the caller placed, also for staff'),
   sort: sortQuerySchema(ORDER_SORT_FIELDS, [{ field: 'createdAt', direction: 'desc' }]),
 });
 export type ListOrdersQuery = z.output<typeof listOrdersQuerySchema>;

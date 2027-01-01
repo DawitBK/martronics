@@ -266,6 +266,11 @@ export const orders = pgTable(
     status: text('status', { enum: ORDER_STATUSES }).notNull().default('pending_payment'),
     totalMinor: bigint('total_minor', { mode: 'number' }).notNull(),
     currency: text('currency').notNull().default(CURRENCY),
+    /** Who receives the order and where. Empty on orders placed before checkout asked for it. */
+    deliveryName: text('delivery_name'),
+    deliveryPhone: text('delivery_phone'),
+    deliveryAddress: text('delivery_address'),
+    deliveryCity: text('delivery_city'),
     version: version(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

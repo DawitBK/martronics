@@ -15,7 +15,7 @@ import {
   type OrderRow,
 } from '../db/schema.js';
 import { enqueue } from '../outbox/enqueue.js';
-import type { ListOrdersQuery, OrderDto } from './orders.contract.js';
+import type { ListOrdersQuery, OrderDto, CheckoutInput } from './orders.contract.js';
 
 const SORT = {
   createdAt: orders.createdAt,
@@ -23,6 +23,22 @@ const SORT = {
 } as const;
 
 type OrderItemRow = typeof orderItems.$inferSelect;
+
+const toDelivery = (row: OrderRow): OrderDto['delivery'] =>
+  row.deliveryName === null ||
+  row.deliveryPhone === null ||
+  row.deliveryAddress === null ||
+  row.deliveryCity === null
+    ? null
+    : {
+        name: row.deliveryName,
+        phone: row.deliveryPhone,
+        address: row.deliveryAddress,
+        city: row.deliveryCity,
+      };
+
+/** The audit trail is append-only, so a person's address and phone number stay out of it. */
+const audited = ({ delivery: _delivery, ...rest }: OrderDto) => rest;
 
 const toOrderDto = (row: OrderRow, items: OrderItemRow[]): OrderDto => ({
   id: row.id,
@@ -38,6 +54,7 @@ const toOrderDto = (row: OrderRow, items: OrderItemRow[]): OrderDto => ({
     quantity: i.quantity,
     lineTotalMinor: i.unitPriceMinor * i.quantity,
   })),
+  delivery: toDelivery(row),
   version: row.version,
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
@@ -52,8 +69,12 @@ export class OrdersService {
    * (`stock >= quantity`), so two simultaneous checkouts can never both pass the check, and the
    * price snapshot comes from that same locked row, never from the client.
    */
-  async checkout(principal: Principal, key: string | undefined): Promise<Outcome<OrderDto>> {
-    return runIdempotent(this.db, principal.userId, key, {}, async (tx) => {
+  async checkout(
+    principal: Principal,
+    input: CheckoutInput,
+    key: string | undefined,
+  ): Promise<Outcome<OrderDto>> {
+    return runIdempotent(this.db, principal.userId, key, input, async (tx) => {
       const lines = await tx
         .select({ productId: cartItems.productId, quantity: cartItems.quantity })
         .from(carts)
@@ -106,7 +127,16 @@ export class OrdersService {
       const number = `MT-${seq.rows[0]!.n}`;
       const [order] = await tx
         .insert(orders)
-        .values({ number, userId: principal.userId, totalMinor, currency: CURRENCY })
+        .values({
+          number,
+          userId: principal.userId,
+          totalMinor,
+          currency: CURRENCY,
+          deliveryName: input.delivery.name,
+          deliveryPhone: input.delivery.phone,
+          deliveryAddress: input.delivery.address,
+          deliveryCity: input.delivery.city,
+        })
         .returning();
       const itemRows = await tx
         .insert(orderItems)
@@ -131,7 +161,7 @@ export class OrdersService {
         action: 'order.placed',
         entityType: 'order',
         entityId: body.id,
-        after: body,
+        after: audited(body),
       });
       await enqueue(tx, 'order.placed', { orderId: body.id, number, userId: principal.userId });
       return { status: 201, body };
@@ -150,7 +180,7 @@ export class OrdersService {
 
   async list(principal: Principal, query: ListOrdersQuery) {
     const where: SQL[] = [];
-    if (isStaff(principal)) {
+    if (isStaff(principal) && query.mine !== 'true') {
       if (query.userId) where.push(eq(orders.userId, query.userId));
     } else {
       where.push(eq(orders.userId, principal.userId));
@@ -229,8 +259,8 @@ export class OrdersService {
         action: 'order.cancelled',
         entityType: 'order',
         entityId: id,
-        before: toOrderDto(order, items),
-        after,
+        before: audited(toOrderDto(order, items)),
+        after: audited(after),
       });
       await enqueue(tx, 'order.cancelled', { orderId: id, number: order.number });
       return after;
@@ -260,8 +290,8 @@ export class OrdersService {
         action: 'order.fulfilled',
         entityType: 'order',
         entityId: id,
-        before: toOrderDto(order, items),
-        after,
+        before: audited(toOrderDto(order, items)),
+        after: audited(after),
       });
       await enqueue(tx, 'order.fulfilled', { orderId: id, number: order.number });
       return after;

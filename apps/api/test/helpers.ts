@@ -149,8 +149,16 @@ export async function placeOrder(
     ...overrides,
   });
   await ctx.http().put(`/api/v1/cart/items/${product.id}`).set(user.auth).send({ quantity: 1 });
-  const res = await ctx.http().post('/api/v1/orders').set(user.auth).send({});
+  const res = await ctx.http().post('/api/v1/orders').set(user.auth).send({ delivery: DELIVERY });
   if (res.status !== 201)
     throw new Error(`order failed: ${res.status} ${JSON.stringify(res.body)}`);
   return { user, product, order: res.body as { id: string; number: string; totalMinor: number } };
 }
+
+/** Made-up delivery details; checkout does not work without them. */
+export const DELIVERY = {
+  name: 'Test Buyer',
+  phone: '0911 000 000',
+  address: 'Bole, near the library',
+  city: 'Addis Ababa',
+};
